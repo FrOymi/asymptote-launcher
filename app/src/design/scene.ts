@@ -6,8 +6,10 @@
 //
 // Внизу — мир: холмы и лес. Звезда над ними в офлайне едва тлеет, в онлайне восходит как солнце.
 //
-// Пока идёт загрузка, к линиям снаружи без конца стягиваются их бледные следы: каждый проходит половину оставшегося
-// пути, потом половину половины и так далее. Это и есть асимптота: сближение не прекращается и не заканчивается.
+// Пока идёт загрузка или запуск, по линиям без конца течёт свет: приходит из-за края окна, огибает поворот и уходит
+// к звезде, становясь всё мельче и медленнее. Начала и конца у линий не видно, и движение это показывает.
+//
+// Всё, что движется, разгоняется и тормозит плавно (`Spring`): без рывка в начале и без резкой остановки.
 //
 // Слои от дальнего к ближнему: небо, туманность, звезда и холмы (рисуются один раз в кэш) → звёзды → сетка → линии.
 // В покое сцена дрейфует с пониженной частотой кадров, а во время игры и в неактивном окне замирает совсем.
@@ -21,7 +23,14 @@ const GRID_STEP = 56;
 const GRID_HOME = 0.022;
 const GRID_INTRO = 0.15;
 const INTRO_MS = 1900;
-const MORPH_SPEED = 6;
+const LOOK_SPEED = 3.6;
+/** Быстрота пружин: за окном линии успевают следом, а сближаются и расходятся не спеша. */
+const QUICK = 10;
+const CALM = { shape: 1.9, speed: 2.4, rush: 1.9, stream: 2.6 };
+/** Меньшие сдвиги незаметны: на них движение заканчивается. */
+const STILL = { x0: 0.2, axis: 0.2, bend: 5, gap: 0.05, lines: 0.004 };
+/** Начальный толчок при запуске игры. Скорость сама нарастает примерно за полсекунды и так же плавно спадает. */
+const RUSH = 9;
 /** Дрейф звёзд в покое и частота кадров для него. */
 const DRIFT = 0.012;
 const DRIFT_FPS = 12;
@@ -29,8 +38,10 @@ const STARS = 170;
 /** Линии в покое: плавность поворота и расстояние между ними у звезды. К концу загрузки остаётся указанная доля. */
 const [BEND, BEND_LEFT] = [9500, 0.6];
 const [GAP, GAP_LEFT] = [96, 0.125];
-/** Следы, стягивающиеся к каждой линии: сколько их и насколько далеко появляется самый дальний. */
-const [TRACES, TRACE_SPREAD] = [4, 1.5];
+/** Свет на линиях: расстояние между волнами и длина их мягкого переднего края. */
+const [WAVE, WAVE_FRONT] = [460, 90];
+/** Самая большая скорость света, точек в секунду: быстрее глаз видел бы мигание, а не поток. */
+const FLOW_SPEED = 1000;
 /** Пока небо меняется, оно рисуется с этой долей чёткости; полная возвращается, когда оно столько мс не менялось. */
 const [DRAFT, SETTLE_MS] = [0.5, 120];
 /** Лёгкий режим включается, если из стольких кадров подряд большинство длилось дольше указанного (мс). */
@@ -58,6 +69,46 @@ interface View {
   /** Видимость линий: на экранах со списками они убраны, а небо притушено. */
   lines: number;
 }
+
+/** Точка линии. */
+interface Point {
+  x: number;
+  y: number;
+  /** Направление поперёк линии. */
+  nx: number;
+  ny: number;
+  /** Путь вдоль линии; у звезды ноль. */
+  way: number;
+  /** 1 — рядом с нами, 0 — у звезды и за ней. */
+  near: number;
+}
+
+/** Величина, которая плавно идёт к цели: скорость нарастает и спадает, перелёта нет, цель можно менять на ходу. */
+class Spring {
+  velocity = 0;
+  constructor(public at = 0) {}
+
+  /** Возвращает `true`, пока движение заметно (больше `least`). */
+  step(target: number, stiffness: number, dt: number, least: number): boolean {
+    const rest = this.at - target;
+    const pull = (this.velocity + stiffness * rest) * dt;
+    const decay = Math.exp(-stiffness * dt);
+    this.at = target + (rest + pull) * decay;
+    this.velocity = (this.velocity - stiffness * pull) * decay;
+    if (Math.abs(this.at - target) >= least || Math.abs(this.velocity) >= least * stiffness) return true;
+    this.jump(target);
+    return false;
+  }
+
+  jump(value: number) {
+    this.at = value;
+    this.velocity = 0;
+  }
+}
+
+const smooth = (t: number) => t * t * (3 - 2 * t);
+/** Путь пружины из покоя: от 1 к 0 с плавным началом и концом. */
+const settle = (t: number) => (1 + t) * Math.exp(-t);
 
 interface Star {
   angle: number;
@@ -130,9 +181,14 @@ export class Scene {
   private target: View = { ...this.view };
   /** Пройденный путь: один шаг — одно удвоение масштаба. */
   private travel = 0;
-  private speed = 0;
+  private speed = new Spring();
   private targetSpeed = 0;
-  private boost = 0;
+  private boost = new Spring();
+  /** Видимость света на линиях и пройденный им путь. */
+  private stream = new Spring();
+  private flow = 0;
+  /** Скорости, с которыми меняется `view`. */
+  private motion: Record<keyof View, number> = { x0: 0, axis: 0, bend: 0, gap: 0, lines: 0 };
   private paused = false;
   private progress: number | null = null;
   /** Лёгкий режим для слабых компьютеров и счётчики, по которым он включается. */
@@ -245,7 +301,7 @@ export class Scene {
   /** Короткий рывок к звезде: игра запускается. */
   rush() {
     if (this.still.matches) return;
-    this.boost = 3.2;
+    this.boost.velocity += RUSH;
     this.wake();
   }
 
@@ -308,15 +364,18 @@ export class Scene {
     this.last = now;
 
     let moving = false;
-    const ease = this.still.matches ? 1 : 1 - Math.exp(-MORPH_SPEED * dt);
+    const ease = this.still.matches ? 1 : 1 - Math.exp(-LOOK_SPEED * dt);
     if (!this.intro) {
       for (const key of Object.keys(this.view) as (keyof View)[]) {
-        const rest = this.target[key] - this.view[key];
-        if (Math.abs(rest) < (key === "lines" ? 0.004 : 0.2)) this.view[key] = this.target[key];
-        else {
-          this.view[key] += rest * ease;
-          moving = true;
+        if (this.still.matches) {
+          this.view[key] = this.target[key];
+          continue;
         }
+        const spring = new Spring(this.view[key]);
+        spring.velocity = this.motion[key];
+        const shape = key === "gap" || key === "bend";
+        if (spring.step(this.target[key], shape ? CALM.shape : QUICK, dt, STILL[key])) moving = true;
+        [this.view[key], this.motion[key]] = [spring.at, spring.velocity];
       }
       if (this.gridAlpha > GRID_HOME) {
         this.gridAlpha = Math.max(GRID_HOME, this.gridAlpha - 0.16 * dt);
@@ -326,14 +385,12 @@ export class Scene {
     const { look } = this;
     const [dx, dy] = [look.toX - look.x, look.toY - look.y];
     if (Math.abs(dx) + Math.abs(dy) > 0.002) {
-      look.x += dx * ease * 0.6;
-      look.y += dy * ease * 0.6;
+      look.x += dx * ease;
+      look.y += dy * ease;
       moving = true;
     }
-    this.speed += (this.targetSpeed - this.speed) * (1 - Math.exp(-3 * dt));
-    this.boost *= Math.exp(-2.2 * dt);
-    if (this.boost < 0.02) this.boost = 0;
-    if (this.targetSpeed === 0 && this.speed < 0.01) this.speed = 0;
+    if (this.speed.step(this.targetSpeed, CALM.speed, dt, 0.004)) moving = true;
+    if (!this.intro && this.boost.step(0, CALM.rush, dt, 0.01)) moving = true;
 
     let head = Infinity;
     if (this.intro) {
@@ -343,17 +400,23 @@ export class Scene {
       const nearest = this.introBend / (this.height * 0.62);
       head = nearest * (this.width / nearest) ** (fly * fly * (3 - 2 * fly));
       const close = Math.max(0, (t - 0.25) / 0.75);
-      this.view.gap = 9 + 141 * Math.exp(-4 * close);
-      this.view.bend = this.introBend * Math.exp(-2.2 * close);
-      this.boost = 0.4 + 3.4 * close;
+      const [gap, bend] = [9 + 141 * settle(6.5 * close), this.introBend * settle(3.6 * close)];
+      // Скорость запоминаем: после заставки линии продолжат то же движение, а не остановятся рывком.
+      if (dt > 0) Object.assign(this.motion, { gap: (gap - this.view.gap) / dt, bend: (bend - this.view.bend) / dt });
+      Object.assign(this.view, { gap, bend });
+      this.boost.jump(0.4 + 3.4 * close);
       this.gridAlpha = GRID_INTRO;
       if (t >= 1) this.skipIntro();
       moving = true;
     }
 
-    const active = moving || this.speed > 0 || this.boost > 0;
+    const rush = this.pace;
+    if (this.stream.step(Math.min(1, rush / 0.3), CALM.stream, dt, 0.004)) moving = true;
+    this.flow = (this.flow + ((FLOW_SPEED * rush) / (rush + 0.6)) * dt) % WAVE;
+
+    const active = moving || rush > 0;
     const drifting = !this.still.matches && !this.paused && document.hasFocus() && !document.hidden;
-    this.travel += (this.speed + this.boost + (drifting ? DRIFT : 0)) * dt;
+    this.travel += (rush + (drifting ? DRIFT : 0)) * dt;
 
     this.draw(head);
     this.flowing = active;
@@ -361,6 +424,11 @@ export class Scene {
     else if (this.skyDraft) this.timer = window.setTimeout(() => this.wake(), SETTLE_MS);
     else if (drifting) this.timer = window.setTimeout(() => this.wake(), 1000 / DRIFT_FPS);
   };
+
+  /** Общая скорость полёта: ровный ход и разгон при запуске. */
+  private get pace() {
+    return Math.max(0, this.speed.at + this.boost.at);
+  }
 
   /** Точка схода, она же звезда: справа, на оси линий. За курсором не сдвигается, как и сама звезда на небе. */
   private get focus() {
@@ -381,9 +449,8 @@ export class Scene {
       ctx.fillRect(0, 0, w, h);
     }
     if (view.lines > 0.01) {
-      if (!this.intro) this.drawTraces(colors);
-      this.drawBranch(colors.accent, -1, head);
-      this.drawBranch(colors.ink, 1, head);
+      this.drawBranch(colors, -1, head);
+      this.drawBranch(colors, 1, head);
     }
   }
 
@@ -517,7 +584,7 @@ export class Scene {
     const { ctx, width: w, height: h, look } = this;
     const { x: fx, y: fy } = this.focus;
     const reach = Math.hypot(w, h) * 1.05;
-    const rush = this.speed + this.boost;
+    const rush = this.pace;
     const hidden = (x: number, y: number) => y > this.ridge(0, x); // за холмами звёзд не видно
     for (let i = this.lite ? 1 : 0; i < this.stars.length; i += this.lite ? 2 : 1) {
       const star = this.stars[i];
@@ -587,62 +654,90 @@ export class Scene {
     }
   }
 
-  /** Следы видны, только пока сцена летит. Все идут с одной скоростью сближения, поэтому круг замыкается незаметно. */
-  private drawTraces(colors: Tokens) {
-    const { ctx, view } = this;
-    const strength = Math.min(1, (this.speed + this.boost) / 0.4) * view.lines;
-    if (strength < 0.02) return;
-    ctx.lineWidth = 1.25;
-    for (let i = 0; i < TRACES; i++) {
-      const age = (this.travel + i) % TRACES;
-      const alpha = Math.min(1, age, (TRACES - age) * 0.8) * 0.42 * strength;
-      if (alpha < 0.01) continue;
-      const scale = 1 + TRACE_SPREAD * 2 ** -age;
-      for (const side of [-1, 1] as const) {
-        const path = this.branch(side, Infinity, scale);
-        if (!path) continue;
-        ctx.strokeStyle = this.fade(side < 0 ? colors.accent : colors.ink);
-        ctx.globalAlpha = alpha;
-        ctx.stroke(path);
-      }
-    }
-  }
-
-  /** Ветвь гиперболы; `scale` отодвигает её от оси во столько раз. */
-  private branch(side: 1 | -1, head: number, scale = 1): Path2D | null {
+  /** Точки ветви гиперболы от края окна, откуда она приходит, до `head` (или правого края). */
+  private branch(side: 1 | -1, head: number): Point[] {
     const { width: w, height: h, view } = this;
-    const [bend, gap] = [view.bend * scale, view.gap * scale];
-    const end = Math.min(head, w - view.x0 + 20);
-    const start = bend / (Math.max(view.axis, h - view.axis) + 40);
-    if (end <= start) return null;
-    const path = new Path2D();
+    const { bend, gap, x0, axis } = view;
+    const end = Math.min(head, w - x0 + 20);
+    const start = bend / (Math.max(axis, h - axis) + 40);
+    const points: Point[] = [];
+    if (end <= start) return points;
     // Шаг растёт вместе с x: у вертикального участка точки нужны чаще.
-    for (let u = start; ; u = Math.min(end, u * 1.06)) {
-      path.lineTo(view.x0 + u, view.axis + side * (gap / 2 + bend / u));
+    for (let u = start; ; u = Math.min(end, u + Math.min(u * 0.04, 16))) {
+      const slope = bend / (u * u);
+      const length = Math.hypot(1, slope);
+      points.push({ x: x0 + u, y: axis + side * (gap / 2 + bend / u), nx: (side * slope) / length, ny: 1 / length, way: 0, near: 0 });
       if (u >= end) break;
     }
-    return path;
+    // Линия уходит к звезде, как дорога к горизонту: чем дальше, тем она тоньше, а путь по ней короче на вид.
+    // Путь считаем от звезды: когда линия меняет форму, свет возле звезды не прыгает.
+    const star = this.focus.x;
+    let atStar = 0;
+    points.forEach((p, i) => {
+      p.near = Math.max(0, 1 - Math.max(0, p.x - x0) / Math.max(1, star - x0));
+      if (i) {
+        const last = points[i - 1];
+        p.way = last.way + Math.hypot(p.x - last.x, p.y - last.y) / (0.4 + 0.9 * p.near);
+      }
+      if (p.x <= star) atStar = p.way;
+    });
+    for (const p of points) p.way -= atStar;
+    return points;
   }
 
-  /** Издалека линия едва видна, у звезды светится. */
-  private fade(color: string): CanvasGradient {
-    const { ctx, width: w, view } = this;
-    const fade = ctx.createLinearGradient(view.x0, 0, view.x0 + (w - view.x0) * 0.8, 0);
-    fade.addColorStop(0, color + "55");
-    fade.addColorStop(1, color);
-    return fade;
-  }
-
-  private drawBranch(color: string, side: 1 | -1, head: number) {
-    const { ctx, view } = this;
-    const path = this.branch(side, head);
-    if (!path) return;
-    ctx.strokeStyle = this.fade(color);
-    ctx.lineJoin = "round";
-    for (const [lineWidth, alpha] of [[6, 0.1], [2, 1]]) {
-      ctx.lineWidth = lineWidth;
-      ctx.globalAlpha = alpha * view.lines;
-      ctx.stroke(path);
+  /** Лента вдоль точек: ширина и прозрачность свои в каждой точке. Одна заливка, поэтому без швов.
+   *  Каждая ветвь идёт только вправо и только к оси, так что градиент по диагонали различает все её точки. */
+  private ribbon(points: Point[], side: 1 | -1, color: string, half: (p: Point) => number, alpha: (p: Point) => number) {
+    const { ctx } = this;
+    const along = (p: Point) => p.x - side * p.y;
+    const from = along(points[0]);
+    const length = along(points[points.length - 1]) - from;
+    if (length <= 0) return;
+    const paint = ctx.createLinearGradient(from / 2, (-side * from) / 2, (from + length) / 2, (-side * (from + length)) / 2);
+    const path = new Path2D();
+    points.forEach((p, i) => {
+      // Цвет меняется медленнее формы: хватает каждой второй точки.
+      if (i % 2 === 0 || i === points.length - 1) {
+        const visible = Math.round(255 * Math.min(1, Math.max(0, alpha(p))));
+        paint.addColorStop(Math.min(1, Math.max(0, (along(p) - from) / length)), color + visible.toString(16).padStart(2, "0"));
+      }
+      path.lineTo(p.x + p.nx * half(p), p.y + p.ny * half(p));
+    });
+    for (let i = points.length - 1; i >= 0; i--) {
+      const p = points[i];
+      path.lineTo(p.x - p.nx * half(p), p.y - p.ny * half(p));
     }
+    path.closePath();
+    ctx.fillStyle = paint;
+    ctx.fill(path);
+  }
+
+  /** Линия и свет, который течёт по ней из-за края окна к звезде. */
+  private drawBranch(colors: Tokens, side: 1 | -1, head: number) {
+    const { ctx, view } = this;
+    const points = this.branch(side, head);
+    if (points.length < 2) return;
+    const color = side < 0 ? colors.accent : colors.ink;
+    const stream = this.stream.at;
+    // Волны света на двух линиях идут через одну: поток непрерывный, а не мигает.
+    const shift = side < 0 ? 0 : WAVE / 2;
+    const light = (p: Point) => {
+      const behind = (((this.flow + shift - p.way) % WAVE) + WAVE) % WAVE;
+      if (behind < WAVE_FRONT) return smooth(behind / WAVE_FRONT);
+      return (1 - (behind - WAVE_FRONT) / (WAVE - WAVE_FRONT)) ** 1.8;
+    };
+    const half = (p: Point) => 0.75 + 0.45 * p.near;
+    // Издалека линия едва видна, у звезды светится. Пока идёт поток, она бледнее: ярче всего сам свет.
+    const base = (p: Point) => (1 - 0.65 * p.near ** 0.7) * (1 - 0.62 * stream);
+    ctx.globalAlpha = view.lines;
+    this.ribbon(points, side, color, (p) => half(p) + 2, (p) => 0.1 * base(p));
+    this.ribbon(points, side, color, half, base);
+    if (stream < 0.01) return;
+    const bright = mix(color, colors.ink, 0.45);
+    // Ореол из вложенных лент: одна широкая имела бы заметный край.
+    for (const [size, alpha] of this.lite ? [] : [[1, 0.05], [0.62, 0.07], [0.3, 0.12]]) {
+      this.ribbon(points, side, color, (p) => (3 + 9 * p.near) * size, (p) => alpha * stream * light(p));
+    }
+    this.ribbon(points, side, bright, (p) => half(p) * (1 + (0.5 + 0.9 * p.near) * stream * light(p)), (p) => stream * light(p));
   }
 }
