@@ -11,16 +11,16 @@ async fn missing_library_is_restored_before_launch() {
     let fake = FakeMojang::start().await;
     let root = tempfile::tempdir().unwrap();
     let core = fake.core(root.path());
-    core.install_version("legacy-ok", noop_progress(), CancellationToken::new()).await.unwrap();
+    core.install_version("future-java", noop_progress(), CancellationToken::new()).await.unwrap();
 
     let library = core.paths().library_path("a/b/lib/1.0/lib-1.0.jar");
     std::fs::remove_file(&library).unwrap();
-    core.ensure_installed("legacy-ok", noop_progress(), CancellationToken::new()).await.unwrap();
+    core.ensure_installed("future-java", noop_progress(), CancellationToken::new()).await.unwrap();
     assert!(library.is_file(), "the launcher must notice the missing file instead of starting a broken game");
 
     std::fs::remove_dir_all(core.paths().runtimes()).unwrap();
-    core.ensure_installed("legacy-ok", noop_progress(), CancellationToken::new()).await.unwrap();
-    assert!(core.paths().runtime_dir("jre-legacy").is_dir(), "a deleted Java runtime comes back too");
+    core.ensure_installed("future-java", noop_progress(), CancellationToken::new()).await.unwrap();
+    assert!(core.paths().runtime_dir("test-runtime").is_dir(), "a deleted Java runtime comes back too");
 }
 
 #[tokio::test]

@@ -135,7 +135,7 @@ pub struct FakeMojang {
 }
 
 impl FakeMojang {
-    /// Версии: `modern-ok`, `legacy-ok`, `legacy-crash`, `legacy-virtual`, `pre16-resources`.
+    /// Версии: `modern-ok`, `legacy-ok`, `legacy-crash`, `legacy-virtual`, `pre16-resources`, `future-java`.
     pub async fn start() -> Self {
         let pending = reserve_server().await;
         let routes = build_routes(&|path: &str| pending.url(path));
@@ -202,6 +202,13 @@ fn build_routes(url: &dyn Fn(&str) -> String) -> HashMap<String, Vec<u8>> {
             "id": "modern-ok", "type": "release", "mainClass": "net.test.Main",
             "arguments": { "game": ["--username", "${auth_player_name}", "--assetsDir", "${assets_root}"], "jvm": ["-cp", "${classpath}"] },
             "javaVersion": { "component": "test-runtime", "majorVersion": 21 },
+            "assetIndex": index_info("objects", &index_objects, "objects.json"),
+            "downloads": { "client": client }, "libraries": [library]
+        })),
+        // Такой Java нет ни на одном компьютере: системная не подойдёт, нужен только рантайм Mojang.
+        ("future-java", serde_json::json!({
+            "id": "future-java", "type": "release", "mainClass": "net.test.Main", "minecraftArguments": legacy_args,
+            "javaVersion": { "component": "test-runtime", "majorVersion": 999 },
             "assetIndex": index_info("objects", &index_objects, "objects.json"),
             "downloads": { "client": client }, "libraries": [library]
         })),
