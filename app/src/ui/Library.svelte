@@ -16,7 +16,7 @@
   {@const active = app.screen === "home" && app.current?.target === entry.target}
   <button class={["row", { active }]} aria-current={active} onclick={() => app.select(entry.target)}>
     <span class="title">{entry.title}</span>
-    <span class="status">{status(entry)}</span>
+    <span class={["status", { live: entry.target in app.running || entry.target in app.jobs }]}>{status(entry)}</span>
   </button>
 {/snippet}
 
@@ -31,13 +31,18 @@
   {/if}
 </nav>
 <div class="foot">
-  <button class={["row", { active: app.screen === "add" }]} onclick={() => (app.screen = "add")}>Добавить версию или сборку</button>
-  <button class="row" onclick={() => (app.screen = "settings")}>Настройки</button>
+  <button class={["row", { active: app.screen === "add" }]} onclick={() => (app.screen = "add")}>
+    <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v11M2.5 8h11" /></svg>Добавить версию
+  </button>
+  <button class="row" onclick={() => (app.screen = "settings")}>
+    <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 4.5h6M11.5 4.5h3M1.5 11.5h3M8.5 11.5h6" /><circle cx="9.5" cy="4.5" r="2" /><circle cx="6.5" cy="11.5" r="2" /></svg>Настройки
+  </button>
 </div>
 
 <style>
   nav { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 0 16px; }
-  h2 { padding: 12px 20px 6px; }
+  h2 { padding: 12px 20px 8px; }
+  .row + h2 { padding-top: 28px; }
   .row {
     display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
     width: 100%; padding: 8px 20px; text-align: left;
@@ -45,8 +50,11 @@
   .row:hover { background: var(--glass); }
   .row:focus-visible { outline-offset: -3px; }
   .active, .active:hover { background: linear-gradient(90deg, var(--tint-strong), transparent); box-shadow: inset 1px 0 var(--accent); }
+  .active .title { font-weight: 600; }
   .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .status { flex: none; font-size: var(--text-s); color: var(--muted); font-variant-numeric: tabular-nums; }
   .active .status { color: inherit; }
+  .status.live { color: var(--label); }
+  .foot .row { justify-content: flex-start; align-items: center; }
   .foot { padding: 8px 0; border-top: 1px solid var(--edge); }
 </style>

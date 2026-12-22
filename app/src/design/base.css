@@ -1,5 +1,11 @@
 /* Основа оформления: шрифты, размеры, общие элементы.
-   Цвета приходят из light.ts как переменные --bg, --ink, --accent, --on-accent, --muted, --line, --panel, --hover, --danger. */
+   Цвета приходят из light.ts как переменные --bg, --ink, --accent, --on-accent, --muted, --label, --line, --panel, --hover, --danger.
+
+   Чтобы текст не сливался, у каждой роли свой вид:
+   - заголовок раздела (h2) — цвет --label, узкий шрифт;
+   - содержимое и действия — --ink;
+   - пояснения и подписи к значениям — --muted (.muted, .small);
+   - действие в списке — со значком (.icon). */
 
 @import "@fontsource-variable/sofia-sans-extra-condensed/index.css";
 @import "@fontsource-variable/golos-text/index.css";
@@ -9,10 +15,10 @@
   --font-body: "Golos Text Variable", system-ui, sans-serif;
   --font-log: ui-monospace, "Cascadia Mono", Consolas, monospace;
 
-  --text-s: 13px;
-  --text-m: 15px;
-  --text-l: 24px;
-  --text-xl: 44px;
+  --text-s: 14px;
+  --text-m: 16px;
+  --text-l: 27px;
+  --text-xl: 48px;
 
   /* Стекло: сквозь него видны звёзды. Меняйте проценты, чтобы сделать интерфейс плотнее или легче. */
   --glass: color-mix(in srgb, var(--ink) 6%, transparent);
@@ -49,12 +55,13 @@ button:disabled { cursor: default; opacity: 0.45; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
 h1, h2, h3, p { margin: 0; }
-h1, h2 { font-family: var(--font-display); font-weight: 480; line-height: 0.95; }
+h1, h2 { font-family: var(--font-display); font-weight: 520; line-height: 0.95; }
 h1 { font-size: var(--text-xl); }
-h2 { font-size: var(--text-l); line-height: 1.1; }
+h2 { font-size: var(--text-l); line-height: 1.1; letter-spacing: 0.01em; color: var(--label); }
 .muted { color: var(--muted); }
 .small { font-size: var(--text-s); }
 .danger { color: var(--danger); }
+.icon { flex: none; width: 16px; height: 16px; fill: none; stroke: var(--label); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .selectable { user-select: text; cursor: text; }
 
 /* Стеклянная кнопка и она же с цветом акцента */
@@ -72,7 +79,7 @@ h2 { font-size: var(--text-l); line-height: 1.1; }
 
 /* Кнопка-текст */
 .link {
-  text-decoration: underline; text-decoration-color: var(--edge);
+  text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--ink) 45%, transparent);
   text-decoration-thickness: 1px; text-underline-offset: 5px;
 }
 .link:hover:not(:disabled) { text-decoration-color: currentColor; }

@@ -71,7 +71,7 @@
 </div>
 
 <style>
-  .field { display: grid; gap: 14px; margin-top: 28px; }
+  .field { display: grid; gap: 14px; margin-top: 36px; }
   .presets { display: flex; gap: 12px; }
   .presets button { flex: 1; display: grid; justify-items: center; gap: 10px; padding: 18px 0 14px; border: 1px solid transparent; border-radius: var(--radius); }
   .presets svg { width: 64px; height: 64px; }

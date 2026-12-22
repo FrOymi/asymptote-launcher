@@ -14,7 +14,7 @@
     backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
     border: 1px solid color-mix(in srgb, var(--accent) 75%, transparent); border-radius: 6px;
     box-shadow: inset 0 1px color-mix(in srgb, var(--ink) 40%, transparent), 0 8px 32px color-mix(in srgb, var(--accent) 14%, transparent);
-    font: 560 44px / 1 var(--font-display); font-variant-numeric: tabular-nums;
+    font: 560 44px / 1 var(--font-display); font-variant-numeric: tabular-nums; text-shadow: none;
     transition: background-color 0.2s, box-shadow 0.2s;
   }
   button:hover:not(:disabled) {

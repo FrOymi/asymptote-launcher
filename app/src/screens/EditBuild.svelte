@@ -15,9 +15,9 @@
 
 <Modal title="Изменить сборку" {onclose}>
   <form onsubmit={submit}>
-    <label for="build-name">Название</label>
+    <label class="muted" for="build-name">Название</label>
     <input id="build-name" class="input" bind:value={name} maxlength="40" />
-    <span>Память</span>
+    <span class="muted">Память</span>
     <Memory bind:value={memory} fallback={app.settings.maxMemoryMb ?? app.info.recommendedMemoryMb} label="как в настройках" />
     <div class="actions">
       <button class="btn solid" disabled={!name.trim()}>Сохранить</button>

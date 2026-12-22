@@ -92,9 +92,9 @@
 
     <div class="player">
       {#if online}
-        <span>Играть как <strong>{app.account?.name}</strong></span>
+        <span class="muted">Играть как</span><strong>{app.account?.name}</strong>
       {:else}
-        <label for="nick">Играть как</label>
+        <label class="muted" for="nick">Играть как</label>
         <input
           id="nick" bind:this={nickInput} bind:value={app.settings.nick} placeholder="ваш ник" maxlength="16"
           autocomplete="off" spellcheck="false" aria-invalid={nickTouched && !nickOk}
@@ -151,12 +151,16 @@
 <style>
   /* Кнопка «Играть» стоит на одном месте при любом названии и состоянии: её положение зависит только от высоты окна.
      Название прижато к ней снизу и растёт вверх, у строки ника и блока под кнопкой высота постоянная. */
-  section { height: 100%; padding: 0 var(--pad); display: flex; flex-direction: column; }
+  section {
+    height: 100%; padding: 0 var(--pad); display: flex; flex-direction: column;
+    text-shadow: 0 0 3px var(--bg), 0 0 14px var(--bg); /* отделяет текст от неба, холмов и пролетающих звёзд */
+  }
   .top { flex: 1; min-height: 0; width: 376px; display: flex; flex-direction: column; justify-content: flex-end; }
   h1 { overflow-wrap: anywhere; margin: 0 0 18px -3px; line-height: 0.88; font-weight: 420; }
   .player { position: relative; display: flex; align-items: baseline; gap: 8px; height: 28px; margin: 30px 0 22px; }
+  .player strong, .player input { font-size: 18px; }
   .player input {
-    width: 190px; padding: 2px 0; background: none; border: 0; border-bottom: 1px solid var(--muted);
+    width: 190px; padding: 0 0 2px; background: none; border: 0; border-bottom: 1px solid var(--muted);
     font-weight: 600; outline: none;
   }
   .player input:hover, .player input:focus { border-color: var(--accent); box-shadow: 0 1px var(--accent); }

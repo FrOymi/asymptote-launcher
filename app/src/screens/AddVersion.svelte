@@ -74,7 +74,7 @@
         {#each visible as v (v.id)}
           <button class={["row", { active: chosen === v.id }]} role="option" aria-selected={chosen === v.id} tabindex="-1" style:height="{ROW}px" onclick={() => (chosen = v.id)}>
             <span class="id">{v.id}</span>
-            <span class="muted">{app.installed.includes(v.id) ? "установлена" : v.type === "release" ? "" : KIND_NAMES[v.type].toLowerCase()}</span>
+            <span class={["muted small", { have: app.installed.includes(v.id) }]}>{app.installed.includes(v.id) ? "установлена" : v.type === "release" ? "" : KIND_NAMES[v.type].toLowerCase()}</span>
             <span class="muted date">{v.releaseTime ? formatDate(v.releaseTime) : ""}</span>
           </button>
         {/each}
@@ -92,7 +92,7 @@
   <form onsubmit={(e) => (e.preventDefault(), chosen && void app.add(chosen, name))}>
     {#if version}
       <h1 class="chosen">{version.id}</h1>
-      <label for="name">Название сборки, если нужна отдельная</label>
+      <label class="muted" for="name">Название сборки, если нужна отдельная</label>
       <input id="name" class="input" bind:value={name} maxlength="40" placeholder="Без названия" autocomplete="off" />
       <p class="small muted">
         {name.trim()
@@ -119,6 +119,8 @@
   .row:hover { background: var(--glass); }
   .active, .active:hover { background: linear-gradient(90deg, var(--tint-strong), var(--glass)); box-shadow: inset 1px 0 var(--accent); }
   .active .muted { color: inherit; }
+  .active .id { font-weight: 600; }
+  .have { color: var(--label); }
   .id { font-weight: 500; }
   .date { text-align: right; font-size: var(--text-s); }
   .note { padding: 24px 16px 16px; max-width: 420px; }

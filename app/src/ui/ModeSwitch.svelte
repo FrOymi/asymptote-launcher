@@ -31,5 +31,5 @@
     box-shadow: 0 0 10px 1px var(--accent), 0 0 22px 4px color-mix(in srgb, var(--accent) 40%, transparent);
   }
   .name { color: var(--muted); }
-  button:not(.online) .name:first-child, .online .name:last-child { color: var(--ink); }
+  button:not(.online) .name:first-child, .online .name:last-child { color: var(--ink); font-weight: 600; }
 </style>

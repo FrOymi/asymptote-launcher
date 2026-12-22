@@ -23,7 +23,7 @@
   header > * { pointer-events: none; }
   header > svg { width: 18px; height: 18px; fill: none; stroke: var(--ink); stroke-width: 1.8; }
   .upper { stroke: var(--accent); }
-  span { font: 520 19px / 1 var(--font-display); }
+  span { font: 560 21px / 1 var(--font-display); }
   .controls { display: flex; height: 100%; margin-left: auto; pointer-events: auto; }
   .controls button { width: 46px; height: 100%; display: grid; place-items: center; }
   .controls button:hover { background: var(--glass-strong); }

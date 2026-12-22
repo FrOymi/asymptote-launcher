@@ -55,7 +55,7 @@ export function opposite({ bg, ink, accent }: Palette, to: "offline" | "online")
 }
 
 /** Все цвета интерфейса. Ключ становится CSS-переменной `--<ключ>`. */
-export type Tokens = Record<"bg" | "ink" | "accent" | "on-accent" | "muted" | "line" | "panel" | "hover" | "danger", string>;
+export type Tokens = Record<"bg" | "ink" | "accent" | "on-accent" | "muted" | "label" | "line" | "panel" | "hover" | "danger", string>;
 
 export function derive({ bg, ink, accent }: Palette): Tokens {
   const onAccent = contrast(bg, accent) >= contrast(ink, accent) ? bg : ink;
@@ -64,7 +64,8 @@ export function derive({ bg, ink, accent }: Palette): Tokens {
     ink,
     accent,
     "on-accent": readable(onAccent, accent),
-    muted: readable(mix(bg, ink, 0.76), bg),
+    muted: readable(mix(bg, ink, 0.74), bg),
+    label: readable(accent, bg, 6),
     line: mix(bg, ink, 0.2),
     panel: mix(bg, ink, 0.05),
     hover: mix(bg, ink, 0.1),

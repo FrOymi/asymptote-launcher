@@ -92,7 +92,7 @@
   .window > :global(header) { grid-column: 1 / -1; }
   aside { display: flex; flex-direction: column; min-height: 0;
     border-right: 1px solid var(--edge); /* без размытия: на такой площади оно заметно нагружает слабые видеокарты */
-    background: color-mix(in srgb, var(--bg) 45%, transparent);
+    background: color-mix(in srgb, var(--bg) 64%, transparent);
   }
   main { position: relative; min-width: 0; min-height: 0; }
   .skip { position: fixed; inset: 0; outline: none; cursor: default; }

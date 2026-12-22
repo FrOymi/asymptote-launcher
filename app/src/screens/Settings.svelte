@@ -64,7 +64,7 @@
         <button class="btn" onclick={() => app.pickJava()}>Выбрать свою Java</button>
         {#if s.javaPath}<button class="link" onclick={() => ((app.settings.javaPath = null), save())}>Вернуть автоматический выбор</button>{/if}
       </div>
-      <label for="jvm">Дополнительные параметры Java</label>
+      <label class="muted" for="jvm">Дополнительные параметры Java</label>
       <input id="jvm" class="input" bind:value={app.settings.jvmArgs} oninput={save} placeholder="-XX:+UseG1GC" spellcheck="false" autocomplete="off" />
     </details>
   </div>
@@ -134,8 +134,9 @@
 
 <style>
   section { height: 100%; overflow-y: auto; padding: 12px var(--pad) 48px; }
-  .part { max-width: 600px; padding-bottom: 44px; scroll-margin-top: 12px; }
-  .field { display: grid; gap: 14px; margin-top: 28px; }
+  .part { max-width: 600px; padding-bottom: 44px; scroll-margin-top: 0; }
+  .field { display: grid; gap: 14px; margin-top: 36px; }
+  .part + .part { border-top: 1px solid var(--edge); padding-top: 36px; }
   .note { display: block; margin-top: 2px; font-size: var(--text-s); color: var(--muted); }
   .pair { display: flex; align-items: center; gap: 14px; }
   .pair .input { width: 110px; }

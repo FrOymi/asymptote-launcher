@@ -34,7 +34,7 @@ function tokensAt(t: number): Tokens {
   const { off, on } = ends;
   // На полпути фон обязан сравняться с текстом. Чтобы текст пропал лишь на мгновение, он меняется быстрее фона.
   const swap = window01(t, 0.4, 0.62);
-  const quick = new Set<keyof Tokens>(["ink", "muted", "on-accent", "danger"]);
+  const quick = new Set<keyof Tokens>(["ink", "muted", "label", "on-accent", "danger"]);
   const out = {} as Tokens;
   for (const key of Object.keys(off) as (keyof Tokens)[]) {
     out[key] = quick.has(key) ? mix(off[key], on[key], swap) : mix(off[key], on[key], t);
