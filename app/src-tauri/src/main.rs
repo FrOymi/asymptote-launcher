@@ -5,9 +5,11 @@ mod account;
 mod commands;
 mod config;
 mod error;
+mod folders;
 mod settings;
 mod state;
 
+use asymptote_core::LauncherPaths;
 use tauri::Manager;
 
 fn main() {
@@ -25,7 +27,14 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
-            let state = state::AppState::load(app.path().app_config_dir()?, app.path().app_data_dir()?)?;
+            let home = match config::test_home() {
+                Some(home) => home,
+                None => {
+                    let new = LauncherPaths::default_location()?.root().to_path_buf();
+                    folders::launcher_home(new, &app.path().app_config_dir()?, &app.path().app_data_dir()?)
+                }
+            };
+            let state = state::AppState::load(home)?;
             app.manage(state);
             Ok(())
         })

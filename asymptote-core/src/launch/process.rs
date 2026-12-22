@@ -93,6 +93,7 @@ pub fn spawn_game(command: &LaunchCommand, on_log: LogCallback) -> Result<GamePr
     let mut cmd = Command::new(&command.program);
     cmd.args(&command.args)
         .current_dir(&command.working_dir)
+        .envs(command.env.iter().map(|(name, value)| (name, value)))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

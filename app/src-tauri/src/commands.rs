@@ -15,8 +15,9 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::config;
 use crate::error::{AppError, AppResult};
+use crate::folders;
 use crate::settings::{recommended_memory, AfterLaunch, Mode, Settings};
-use crate::state::{lock, AppState, REPAIR_JOB};
+use crate::state::{lock, AppState, Running, REPAIR_JOB};
 
 // ---- что можно запустить ----
 
@@ -40,9 +41,7 @@ impl Target {
         let core = state.core();
         Ok(match self {
             Self::Version(id) => {
-                let separate = state.settings().separate_folders;
-                let dir = if separate { core.paths().version_game_dir(id) } else { core.paths().instance_dir("default") };
-                (id.clone(), dir, None)
+                (id.clone(), core.plain_game_dir(id, state.settings().separate_folders)?, None)
             }
             Self::Build(id) => {
                 let build = core.instance(id)?;
@@ -101,6 +100,9 @@ impl Drop for Job<'_> {
 }
 
 // ---- запуск интерфейса ----
+//
+// Обычные команды Tauri выполняет в главном потоке: одна зависшая остановила бы и окно, и все остальные. Поэтому всё,
+// что трогает диск или другие программы, помечено `async`.
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -141,10 +143,10 @@ fn read_library(state: &AppState) -> AppResult<Library> {
 }
 
 /// Всё, что нужно первому экрану, одним запросом и без сети.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn bootstrap(state: State<'_, AppState>) -> AppResult<Bootstrap> {
     let core = state.core();
-    let running = lock(&state.running).iter().map(|(id, target)| RunningGame { game_id: *id, target: target.clone() }).collect();
+    let running = lock(&state.running).iter().map(|(id, game)| RunningGame { game_id: *id, target: game.target.clone() }).collect();
     Ok(Bootstrap {
         settings: state.settings(),
         library: read_library(&state)?,
@@ -166,13 +168,13 @@ pub async fn refresh_versions(state: State<'_, AppState>) -> AppResult<VersionMa
     Ok(state.core().fetch_version_list().await?)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn library(state: State<'_, AppState>) -> AppResult<Library> {
     read_library(&state)
 }
 
 /// Папка данных здесь не меняется (для неё `pick_data_dir`), а онлайн-режим требует аккаунта.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn save_settings(state: State<'_, AppState>, settings: Settings) -> AppResult<()> {
     let has_account = state.accounts.profile().is_some();
     state.update_settings(|current| {
@@ -197,9 +199,10 @@ pub struct PlayResult {
 
 #[tauri::command]
 pub async fn play(app: AppHandle, state: State<'_, AppState>, target: String) -> AppResult<PlayResult> {
-    let (version_id, game_dir, build_memory) = Target::parse(&target)?.resolve(&state)?;
+    let what = Target::parse(&target)?;
     let job = Job::start(&state, &target)?;
-    if lock(&state.running).values().any(|t| *t == target) {
+    let (version_id, ..) = what.resolve(&state)?;
+    if lock(&state.running).values().any(|game| game.target == target) {
         return Err(AppError::busy("already running"));
     }
     let core = state.core();
@@ -209,11 +212,13 @@ pub async fn play(app: AppHandle, state: State<'_, AppState>, target: String) ->
         return Err(CoreError::Cancelled.into());
     }
 
+    // Папку выбираем только сейчас: пока версия качалась, настройку «своя папка» могли переключить.
+    let (_, game_dir, build_memory) = what.resolve(&state)?;
     let settings = state.settings();
     let launch = settings.launch_settings(build_memory, state.total_memory_mb);
     let on_event: GameEventCallback = {
-        let (app, target) = (app.clone(), target.clone());
-        Arc::new(move |event| on_game_event(&app, &target, event))
+        let (app, game) = (app.clone(), Running { target: target.clone(), game_dir: game_dir.clone() });
+        Arc::new(move |event| on_game_event(&app, &game, event))
     };
     let game_id = state.games.start(&core, &version, &account, &game_dir, &launch, on_event).await?;
 
@@ -224,13 +229,13 @@ pub async fn play(app: AppHandle, state: State<'_, AppState>, target: String) ->
     Ok(PlayResult { game_id, disconnected })
 }
 
-fn on_game_event(app: &AppHandle, target: &str, event: GameEvent) {
+fn on_game_event(app: &AppHandle, game: &Running, event: GameEvent) {
     let state = app.state::<AppState>();
     let hide = state.settings().after_launch == AfterLaunch::Hide;
     let window = app.get_webview_window("main");
     match &event {
         GameEvent::Started { game_id, .. } => {
-            lock(&state.running).insert(*game_id, target.to_string());
+            lock(&state.running).insert(*game_id, game.clone());
             if let Some(window) = window.filter(|_| hide) {
                 let _ = window.hide();
             }
@@ -248,17 +253,18 @@ fn on_game_event(app: &AppHandle, target: &str, event: GameEvent) {
         }
         GameEvent::Log { .. } => {}
     }
-    let _ = app.emit("game", TargetGameEvent { target: target.to_string(), event });
+    let _ = app.emit("game", TargetGameEvent { target: game.target.clone(), event });
 }
 
 /// Поставить, ничего не запуская; `repair` — проверить каждый файл.
 #[tauri::command]
 pub async fn install(app: AppHandle, state: State<'_, AppState>, target: String, repair: bool) -> AppResult<()> {
-    let (version_id, ..) = Target::parse(&target)?.resolve(&state)?;
+    let what = Target::parse(&target)?;
+    let job = Job::start(&state, &target)?;
+    let (version_id, ..) = what.resolve(&state)?;
     if repair && version_is_running(&state, &version_id)? {
         return Err(AppError::busy("the version is running"));
     }
-    let job = Job::start(&state, &target)?;
     let core = state.core();
     if repair {
         core.repair_version(&version_id, job.progress(&app), job.cancel.clone()).await?;
@@ -286,7 +292,7 @@ fn version_is_running(state: &AppState, version_id: &str) -> AppResult<bool> {
 }
 
 fn target_is_busy(state: &AppState, target: &str) -> bool {
-    lock(&state.jobs).contains_key(target) || lock(&state.running).values().any(|t| t == target)
+    lock(&state.jobs).contains_key(target) || lock(&state.running).values().any(|game| game.target == target)
 }
 
 // ---- удаление и сборки ----
@@ -305,12 +311,12 @@ pub async fn delete_version(state: State<'_, AppState>, id: String, with_worlds:
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn create_build(state: State<'_, AppState>, name: String, version_id: String) -> AppResult<Instance> {
     Ok(state.core().create_instance(&name, &version_id)?)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn update_build(state: State<'_, AppState>, id: String, name: String, max_memory_mb: Option<u32>) -> AppResult<Instance> {
     Ok(state.core().update_instance(&id, &name, max_memory_mb)?)
 }
@@ -349,15 +355,22 @@ pub async fn repair_launcher(app: AppHandle, state: State<'_, AppState>) -> AppR
     Ok(state.core().repair_launcher(job.progress(&app), job.cancel.clone()).await?)
 }
 
-/// Открывает игровую папку (миры, моды) или, без `target`, папку лаунчера.
-#[tauri::command]
+/// Открывает игровую папку (миры, моды) или, без `target`, папку лаунчера. Проводник может ответить не сразу
+/// (например, показать своё сообщение), поэтому команда не должна выполняться в главном потоке.
+#[tauri::command(async)]
 pub fn open_folder(app: AppHandle, state: State<'_, AppState>, target: Option<String>) -> AppResult<()> {
     let dir = match target {
-        Some(target) => Target::parse(&target)?.resolve(&state)?.1,
+        Some(target) => {
+            let running = lock(&state.running).values().find(|game| game.target == target).map(|game| game.game_dir.clone());
+            match running {
+                Some(dir) => dir,
+                None => Target::parse(&target)?.resolve(&state)?.1,
+            }
+        }
         None => state.core().paths().root().to_path_buf(),
     };
     std::fs::create_dir_all(&dir)?;
-    app.opener().open_path(dir.to_string_lossy(), None::<&str>).map_err(|err| AppError::new("io", err.to_string()))
+    app.opener().open_path(folders::real_path(&dir).to_string_lossy(), None::<&str>).map_err(|err| AppError::new("io", err.to_string()))
 }
 
 /// Спрашивает новую папку. `false` — пользователь передумал. После `true` интерфейс перечитывает `bootstrap`.
@@ -366,11 +379,11 @@ pub async fn pick_data_dir(app: AppHandle, state: State<'_, AppState>) -> AppRes
     let Some(dir) = app.dialog().file().blocking_pick_folder().and_then(|path| path.into_path().ok()) else {
         return Ok(false);
     };
-    state.set_data_dir(Some(dir))?;
+    state.set_data_dir(Some(folders::inside_chosen(dir)))?;
     Ok(true)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn reset_data_dir(state: State<'_, AppState>) -> AppResult<()> {
     state.set_data_dir(None).map(|_| ())
 }
@@ -410,7 +423,7 @@ pub async fn login_start(state: State<'_, AppState>) -> AppResult<DeviceCode> {
 }
 
 /// Адрес берём из ответа Microsoft, а не от интерфейса, чтобы команда не могла открыть что угодно.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn login_open_page(app: AppHandle, state: State<'_, AppState>) -> AppResult<()> {
     let url = lock(&state.login).as_ref().map(|(code, _)| code.verification_uri.clone());
     match url.filter(|url| url.starts_with("https://")) {

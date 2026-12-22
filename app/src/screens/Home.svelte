@@ -50,6 +50,7 @@
   function jobText(job: Job): string {
     if (job.cancelling) return "Останавливаем загрузку";
     if (job.kind === "play" && entry?.installed && !job.totalBytes) return "Запускаем";
+    if (!job.started && Object.keys(app.jobs).length > 1) return "Ждём, пока закончится другая загрузка";
     let text = job.kind === "repair" ? `Проверяем: ${STAGE_NAMES[job.stage].toLowerCase()}` : STAGE_NAMES[job.stage];
     if (job.totalBytes) text += `, ${megabytes(Math.min(job.doneBytes, job.totalBytes))} из ${megabytes(job.totalBytes)}`;
     if (job.totalBytes && job.speed > 50_000) text += `, ${megabytes(job.speed)}/с`;

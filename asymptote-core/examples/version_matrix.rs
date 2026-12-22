@@ -12,8 +12,8 @@
 //! упал раньше — это сбой (показываем код и последние строки вывода). Если жив — игра, скорее всего,
 //! дошла до меню; это эвристика, окно можно посмотреть глазами. Так видна граница «реально работает».
 //!
-//! Всё хранится в отдельной папке (`--root`), чтобы не засорять основную установку лаунчера:
-//! после проверки её можно просто удалить.
+//! Всё хранится внутри проекта, в `target/version-matrix` (или в `--root`): системные папки не засоряются,
+//! а после проверки её можно просто удалить.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::error::Error;
@@ -41,7 +41,7 @@ Commands:
   launch [ids...]      install and launch versions, wait N seconds, report alive/crashed
 
 Options:
-  --root DIR           data folder (default: <data dir>/AsymptoteLauncher-matrix)
+  --root DIR           data folder (default: asymptote-core/target/version-matrix)
   --types a,b          scan only these kinds: release,snapshot,old_beta,old_alpha
   --seconds N          how long a launched game must stay alive (default 30)
   --sample             launch: a built-in set of versions across all eras
@@ -63,7 +63,7 @@ struct Options {
 }
 
 fn parse_args() -> AnyResult<Options> {
-    let root = dirs::data_dir().ok_or("cannot find the data directory")?.join("AsymptoteLauncher-matrix");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("version-matrix");
     let mut opts = Options {
         command: String::new(),
         ids: Vec::new(),

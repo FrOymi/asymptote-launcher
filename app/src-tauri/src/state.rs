@@ -17,6 +17,13 @@ use crate::settings::{Mode, Settings};
 /// Ключ задачи «починить лаунчер» (остальные ключи — `v:<версия>` и `b:<сборка>`).
 pub const REPAIR_JOB: &str = "launcher";
 
+/// Запущенная игра. Папку помним отдельно: настройку «своя папка» могли переключить, пока игра идёт.
+#[derive(Clone)]
+pub struct Running {
+    pub target: String,
+    pub game_dir: PathBuf,
+}
+
 pub struct AppState {
     /// Меняется целиком, когда пользователь выбирает другую папку.
     core: RwLock<Arc<Core>>,
@@ -26,8 +33,8 @@ pub struct AppState {
     pub games: GameManager,
     /// Идущие загрузки: что ставится → как отменить.
     pub jobs: Mutex<HashMap<String, CancellationToken>>,
-    /// Идущие игры: id → что запущено.
-    pub running: Mutex<HashMap<GameId, String>>,
+    /// Идущие игры.
+    pub running: Mutex<HashMap<GameId, Running>>,
     pub accounts: AccountStore,
     pub session: tokio::sync::Mutex<Option<MicrosoftSession>>,
     pub login: Mutex<Option<(DeviceCode, CancellationToken)>>,
@@ -40,10 +47,11 @@ pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl AppState {
-    pub fn load(config_dir: PathBuf, default_data_dir: PathBuf) -> AppResult<Self> {
-        let settings_path = config_dir.join("settings.json");
+    /// `home` — папка лаунчера: здесь настройки и, если не выбрана другая, сама игра.
+    pub fn load(home: PathBuf) -> AppResult<Self> {
+        let settings_path = home.join("settings.json");
         let settings: Settings = read_json(&settings_path)?.unwrap_or_default();
-        let data_dir = settings.data_dir.clone().unwrap_or_else(|| default_data_dir.clone());
+        let data_dir = settings.data_dir.clone().unwrap_or_else(|| home.clone());
 
         let mut system = sysinfo::System::new();
         system.refresh_memory();
@@ -51,11 +59,11 @@ impl AppState {
             core: RwLock::new(Arc::new(make_core(data_dir)?)),
             settings: Mutex::new(settings),
             settings_path,
-            default_data_dir,
+            accounts: AccountStore::new(home.join("account.json")),
+            default_data_dir: home,
             games: GameManager::new(),
             jobs: Mutex::default(),
             running: Mutex::default(),
-            accounts: AccountStore::new(config_dir.join("account.json")),
             session: tokio::sync::Mutex::new(None),
             login: Mutex::default(),
             total_memory_mb: (system.total_memory() / 1024 / 1024) as u32,
@@ -79,7 +87,9 @@ impl AppState {
 
     /// Переключает папку данных. Файлы не переносятся: старая папка остаётся как была.
     pub fn set_data_dir(&self, dir: Option<PathBuf>) -> AppResult<Settings> {
-        if !lock(&self.jobs).is_empty() || !lock(&self.running).is_empty() {
+        // Замок держим до конца: загрузка не должна начаться в старой папке, пока меняется ядро.
+        let jobs = lock(&self.jobs);
+        if !jobs.is_empty() || !lock(&self.running).is_empty() {
             return Err(AppError::busy("a download or a game is in progress"));
         }
         let target = dir.clone().unwrap_or_else(|| self.default_data_dir.clone());

@@ -108,7 +108,7 @@ let loginAborted = false;
 const commands: Record<string, (args: any) => unknown> = {
   bootstrap: async (): Promise<Bootstrap> => ({
     settings, library: { installed, builds }, manifest: makeManifest(), account, running: games,
-    dataDir: settings.dataDir ?? "C:\\Users\\Froymi\\AppData\\Roaming\\com.asymptote.launcher", nonAsciiPath: false, microsoftReady: true,
+    dataDir: settings.dataDir ?? "C:\\Users\\Froymi\\AppData\\Roaming\\AsymptoteLauncher", nonAsciiPath: false, microsoftReady: true,
     totalMemoryMb: 16384, recommendedMemoryMb: 4096, os: "windows", appVersion: "0.1.0",
   }),
   refresh_versions: () => makeManifest(),

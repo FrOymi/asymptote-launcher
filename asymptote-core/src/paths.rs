@@ -27,7 +27,7 @@ impl LauncherPaths {
     }
 
     /// `%APPDATA%\AsymptoteLauncher` на Windows, `~/.local/share/AsymptoteLauncher` на Linux и т.д.
-    /// В Tauri можно вместо этого передать путь из `app.path().app_data_dir()` через `new`.
+    /// Одна папка на всё: ею пользуются и приложение, и консольный пример `launch`.
     pub fn default_location() -> Result<Self> {
         let base = dirs::data_dir().ok_or(CoreError::NoDataDir)?;
         Ok(Self::new(base.join("AsymptoteLauncher")))
@@ -139,6 +139,15 @@ impl LauncherPaths {
     /// Отдельная игровая папка обычной версии (настройка «своя папка для каждой версии»).
     pub fn version_game_dir(&self, version_id: &str) -> PathBuf {
         self.root.join("games").join(version_id)
+    }
+
+    /// Где играет обычная версия: в своей папке или в общей для всех.
+    pub fn plain_game_dir(&self, version_id: &str, separate: bool) -> PathBuf {
+        if separate {
+            self.version_game_dir(version_id)
+        } else {
+            self.instance_dir("default")
+        }
     }
 
     /// Имя инстанса должно быть безопасным именем папки (см. `Core::create_instance`).

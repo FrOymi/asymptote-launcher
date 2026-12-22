@@ -1,5 +1,7 @@
 //! То, что задаётся при сборке программы.
 
+use std::path::PathBuf;
+
 /// Id приложения из портала Azure. Как получить — `docs/MICROSOFT.md`. Это не секрет: он виден всем,
 /// кто входит через лаунчер. Можно вписать сюда или передать при сборке переменной окружения.
 const MS_CLIENT_ID: &str = "";
@@ -14,8 +16,17 @@ pub fn ms_client_id() -> &'static str {
 
 /// Адрес поддельного Mojang для разработки (`cargo run --example dev_server`). В готовой программе всегда `None`.
 pub fn dev_server() -> Option<String> {
+    debug_variable("ASYMPTOTE_DEV_SERVER")
+}
+
+/// Папка лаунчера для проверок вместо настоящей, чтобы не трогать свои миры. В готовой программе всегда `None`.
+pub fn test_home() -> Option<PathBuf> {
+    debug_variable("ASYMPTOTE_HOME").map(PathBuf::from)
+}
+
+fn debug_variable(name: &str) -> Option<String> {
     if cfg!(debug_assertions) {
-        std::env::var("ASYMPTOTE_DEV_SERVER").ok().filter(|url| !url.is_empty())
+        std::env::var(name).ok().filter(|value| !value.is_empty())
     } else {
         None
     }

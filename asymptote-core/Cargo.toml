@@ -20,6 +20,10 @@ dirs = "5"
 regex = "1"
 tracing = "0.1"
 
+# Ссылки на папки без прав администратора: нужны старым версиям игры (src/launch/legacy_home.rs)
+[target.'cfg(windows)'.dependencies]
+junction = "1"
+
 [dev-dependencies]
 tracing-subscriber = "0.3"
 tempfile = "3"

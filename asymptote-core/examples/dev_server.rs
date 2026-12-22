@@ -5,8 +5,10 @@
 //! ASYMPTOTE_DEV_SERVER=http://127.0.0.1:4780 npm run tauri dev   # в другом (из папки app)
 //! ```
 //!
-//! Файлы отдаются нарочно медленно, чтобы было видно прогресс. «Игра» — скрипт, который печатает лог
-//! и ждёт (работает в Linux и macOS; в Windows установка пройдёт, а сам запуск — нет).
+//! Файлы отдаются нарочно медленно, чтобы было видно прогресс. «Игра» печатает лог, создаёт мир и ждёт. В Linux и macOS
+//! это скрипт, в Windows — сама эта программа: лаунчер скачивает её под именем `java.exe`.
+//!
+//! `ASYMPTOTE_HOME=<папка>` (только в отладочной сборке) уводит все файлы лаунчера в сторону от настоящих.
 #[path = "../tests/common/mod.rs"]
 mod common;
 
@@ -28,11 +30,42 @@ echo '  <log4j:Message><![CDATA[Setting user: demo]]></log4j:Message>'
 echo '</log4j:Event>'
 echo "[dev] game folder: $PWD"
 case "$*" in *1.7.10*) sleep 2; echo 'java.lang.IllegalStateException: demo crash' >&2; exit 1;; esac
+mkdir -p "saves/World-$$"
 exec sleep 600
 "#;
 
+/// Игра для Windows. Как и настоящие старые версии, при запуске через launchwrapper пишет мир не в рабочую папку,
+/// а в `%APPDATA%\.minecraft`.
+fn play() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let folder = std::env::current_dir().unwrap_or_default();
+    println!("Setting user: demo");
+    println!("[dev] game folder: {}", folder.display());
+    if args.iter().any(|arg| arg == "1.7.10") {
+        std::thread::sleep(Duration::from_secs(2));
+        eprintln!("java.lang.IllegalStateException: demo crash");
+        std::process::exit(1);
+    }
+    let old = args.iter().any(|arg| arg.starts_with("net.minecraft.launchwrapper"));
+    let home = match std::env::var_os("APPDATA") {
+        Some(appdata) if old => std::path::PathBuf::from(appdata).join(".minecraft"),
+        _ => folder,
+    };
+    let version = args.iter().skip_while(|arg| *arg != "--version").nth(1).cloned().unwrap_or_default();
+    let world = home.join("saves").join(format!("World {version}"));
+    match std::fs::create_dir_all(&world) {
+        Ok(()) => println!("[dev] world: {}", world.display()),
+        Err(err) => eprintln!("[dev] cannot create the world: {err}"),
+    }
+    std::thread::sleep(Duration::from_secs(600));
+}
+
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
+    if cfg!(windows) && std::env::current_exe()?.file_stem().is_some_and(|name| name == "java") {
+        play();
+        return Ok(());
+    }
     let routes = Arc::new(routes());
     let polls = Arc::new(AtomicUsize::new(0));
     let listener = tokio::net::TcpListener::bind(ADDRESS).await?;
@@ -70,6 +103,10 @@ async fn main() -> std::io::Result<()> {
     }
 }
 
+fn this_program() -> Vec<u8> {
+    std::env::current_exe().and_then(std::fs::read).expect("the dev server can read itself")
+}
+
 fn routes() -> HashMap<String, Vec<u8>> {
     let url = |path: &str| format!("http://{ADDRESS}{path}");
     let mut routes: HashMap<String, Vec<u8>> = HashMap::new();
@@ -100,7 +137,8 @@ fn routes() -> HashMap<String, Vec<u8>> {
         let mut asset_index = file("/index.json", &index);
         asset_index["id"] = json!("dev");
         let body = json!({
-            "id": id, "type": kind, "mainClass": "net.minecraft.client.main.Main",
+            "id": id, "type": kind,
+            "mainClass": if kind.starts_with("old") { "net.minecraft.launchwrapper.Launch" } else { "net.minecraft.client.main.Main" },
             "minecraftArguments": "--username ${auth_player_name} --version ${version_name} --gameDir ${game_directory} --accessToken ${auth_access_token}",
             "assetIndex": asset_index, "downloads": { "client": file("/files/client.jar", &jar) }, "libraries": []
         });
@@ -112,7 +150,7 @@ fn routes() -> HashMap<String, Vec<u8>> {
     }
     put("/version_manifest_v2.json", json!({ "latest": { "release": "26.1", "snapshot": "26w10a" }, "versions": entries }).to_string().into_bytes());
 
-    let java = put("/rt/java", GAME.as_bytes().to_vec());
+    let java = put("/rt/java", if cfg!(windows) { this_program() } else { GAME.as_bytes().to_vec() });
     let binary = if cfg!(windows) { "bin/java.exe" } else { "bin/java" };
     let component = put(
         "/rt/component.json",

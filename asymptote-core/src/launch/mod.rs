@@ -7,6 +7,7 @@
 //! Подстановка `${...}` делается ОДНОЙ функцией `substitute` по карте переменных — прототип
 //! повторял цепочку `.replace(...)` в трёх местах.
 
+pub(crate) mod legacy_home;
 mod log4j;
 mod process;
 
@@ -85,6 +86,8 @@ pub struct LaunchCommand {
     pub program: PathBuf,
     pub args: Vec<String>,
     pub working_dir: PathBuf,
+    /// Дополнительные переменные окружения процесса игры.
+    pub env: Vec<(String, PathBuf)>,
     /// Строки, которые нельзя показывать ни в логе лаунчера, ни в выводе игры (токен доступа).
     pub secrets: Vec<String>,
 }
@@ -175,7 +178,7 @@ pub fn build_command(inputs: &LaunchInputs) -> Result<LaunchCommand> {
     let token = &inputs.account.access_token;
     let secrets = if token.len() >= 16 { vec![token.clone()] } else { Vec::new() };
 
-    Ok(LaunchCommand { program: java_path.to_path_buf(), args, working_dir: game_dir.to_path_buf(), secrets })
+    Ok(LaunchCommand { program: java_path.to_path_buf(), args, working_dir: game_dir.to_path_buf(), env: Vec::new(), secrets })
 }
 
 /// JVM-аргументы, которые лаунчер добавляет сам для версий старого формата.
@@ -332,6 +335,7 @@ mod tests {
             program: PathBuf::from("java"),
             args: vec!["Steve".into(), "token:SECRET-SECRET-SECRET:uuid".into()],
             working_dir: PathBuf::from("."),
+            env: vec![],
             secrets: vec!["SECRET-SECRET-SECRET".into()],
         };
         assert!(cmd.display_masked().ends_with("token:<hidden>:uuid"));
@@ -344,6 +348,7 @@ mod tests {
             program: PathBuf::from("java"),
             args: vec!["--username".into(), "Steve".into(), "--accessToken".into(), "SECRET".into(), "--x".into()],
             working_dir: PathBuf::from("."),
+            env: vec![],
             secrets: vec![],
         };
         let shown = cmd.display_masked();

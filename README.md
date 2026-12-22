@@ -24,18 +24,28 @@ npm run tauri build    # собрать установщик, он появит�
 Проверки: `npm test` и `npm run check` в `app`, `cargo test` в `app/src-tauri` и `asymptote-core`.
 
 Проверить приложение целиком без интернета и без скачивания игры можно с поддельным Mojang: инструкция в начале
-`asymptote-core/examples/dev_server.rs`.
+`asymptote-core/examples/dev_server.rs`. Там же описано, как увести файлы лаунчера в отдельную папку (`ASYMPTOTE_HOME`).
 
 ## Где что хранится
 
 | Что | Где (Windows) |
 |---|---|
-| Настройки, имя аккаунта | `%APPDATA%\com.asymptote.launcher\settings.json`, `account.json` |
+| Настройки, имя аккаунта | `%APPDATA%\AsymptoteLauncher\settings.json`, `account.json` |
 | Игра, сборки, миры | та же папка или выбранная в настройках |
+| Кэш окна (WebView2) | `%LOCALAPPDATA%\com.asymptote.launcher`, заводит сама Windows |
 | Токен Microsoft | диспетчер учётных данных Windows, запись `AsymptoteLauncher` |
 
-Внутри папки с игрой: `instances/default` — общая папка обычных версий, `instances/<сборка>` — папка сборки,
-`games/<версия>` — папка версии, если включена «Своя папка для каждой версии».
+Внутри папки с игрой:
+
+```
+versions/  libraries/  assets/  runtimes/   файлы игры и Java, общие для всех; их можно удалить, лаунчер скачает снова
+instances/default/                          миры и моды обычных версий
+instances/<сборка>/                         миры и моды сборки
+games/<версия>/                             миры и моды версии, если включена «Своя папка для каждой версии»
+```
+
+Переключение «своей папки» ничего не переносит и не удаляет. Его можно менять и во время загрузки: папка выбирается в момент
+запуска игры. Прежняя папка `com.asymptote.launcher` при первом запуске переименовывается в `AsymptoteLauncher`.
 
 ## Как устроено приложение
 

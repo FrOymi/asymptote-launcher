@@ -221,9 +221,10 @@ impl Core {
         progress: ProgressCallback,
         cancel: CancellationToken,
     ) -> Result<ResolvedVersion> {
+        // Отметка об установке могла пережить сами файлы (чистка диска, антивирус, удаление папок руками).
         if self.is_installed(id) {
             let version = self.load_version(id)?;
-            if self.files_exist(&version) {
+            if install::files_present(&self.paths, &version).await {
                 if self.resolve_java(&version).await.is_err() {
                     // Папку Java удалили. Не вышло вернуть (нет сети, нет рантайма для этой системы) — не беда:
                     // в настройках может быть указана своя Java, а если нет, запуск сам сообщит об этом.
@@ -236,15 +237,6 @@ impl Core {
             tracing::warn!(%id, "some files are gone since the installation, restoring them");
         }
         self.install_version(id, progress, cancel).await
-    }
-
-    /// Отметка об установке могла пережить сами файлы (чистка диска, антивирус). Проверяем наличие, не содержимое:
-    /// это несколько десятков обращений к диску, запуск не замедляется.
-    fn files_exist(&self, version: &ResolvedVersion) -> bool {
-        let jar = self.paths.version_jar(version.jar_id());
-        let libraries = version.libraries.iter().filter(|lib| lib.file.is_some()).map(|lib| self.paths.library_path(&lib.path));
-        let index = version.asset_index.iter().map(|info| self.paths.asset_index(&info.id));
-        std::iter::once(jar).chain(libraries).chain(index).all(|path| path.is_file())
     }
 
     /// Скачивает манифест (и манифесты родителей), затем все файлы версии и Java. Безопасно повторять:
@@ -374,6 +366,12 @@ impl Core {
         instances::get(&self.paths, id)
     }
 
+    /// Игровая папка обычной версии: своя или общая для всех (настройка «своя папка для каждой версии»).
+    pub fn plain_game_dir(&self, version_id: &str, separate: bool) -> Result<PathBuf> {
+        checked_id(version_id)?;
+        Ok(self.paths.plain_game_dir(version_id, separate))
+    }
+
     /// Новая сборка со своей папкой. Сама игра ставится отдельно (`ensure_installed`).
     pub fn create_instance(&self, name: &str, version_id: &str) -> Result<Instance> {
         instances::create(&self.paths, name, version_id)
@@ -462,7 +460,7 @@ impl Core {
         let asset_layout = install::asset_layout(&self.paths, version).await?;
         install::materialize_game_resources(&self.paths, version, game_dir).await?;
 
-        launch::build_command(&launch::LaunchInputs {
+        let mut command = launch::build_command(&launch::LaunchInputs {
             paths: &self.paths,
             platform: &self.platform,
             version,
@@ -471,7 +469,9 @@ impl Core {
             java_path: &java_path,
             settings,
             asset_layout,
-        })
+        })?;
+        command.env = launch::legacy_home::environment(&self.paths, version, game_dir)?;
+        Ok(command)
     }
 
     /// Собирает команду и запускает игру. Строки вывода игры приходят в `on_log`.

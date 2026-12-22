@@ -20,6 +20,8 @@ export interface Job {
   totalBytes: number;
   /** Байт в секунду. */
   speed: number;
+  /** Программа взялась за загрузку. Пока `false`, она может ждать своей очереди: версии ставятся по одной. */
+  started: boolean;
   cancelling: boolean;
 }
 
@@ -69,6 +71,7 @@ class App {
   scene: Scene | null = null;
   private toastTimer = 0;
   private saveTimer = 0;
+  private saving: Promise<unknown> = Promise.resolve();
   private pendingLogs: Record<string, { text: string; error: boolean }[]> = {};
   private logTimer = 0;
   private speedMark: Record<string, { at: number; bytes: number }> = {};
@@ -173,9 +176,10 @@ class App {
     this.saveTimer = window.setTimeout(() => void this.saveNow(), 250);
   }
 
-  async saveNow() {
+  /** Сохраняет сразу. Записи идут строго друг за другом: иначе старая могла бы затереть новую. */
+  saveNow() {
     clearTimeout(this.saveTimer);
-    await this.attempt(() => api.saveSettings($state.snapshot(this.settings)));
+    return (this.saving = this.saving.then(() => this.attempt(() => api.saveSettings($state.snapshot(this.settings)))));
   }
 
   get theme(): Theme {
@@ -280,7 +284,7 @@ class App {
 
   private async runJob(target: string, kind: Job["kind"], work: () => Promise<void>): Promise<boolean> {
     if (this.jobs[target]) return false;
-    this.jobs[target] = { kind, stage: "resolvingVersion", doneBytes: 0, totalBytes: 0, speed: 0, cancelling: false };
+    this.jobs[target] = { kind, stage: "resolvingVersion", doneBytes: 0, totalBytes: 0, speed: 0, started: false, cancelling: false };
     const done = await this.attempt(work);
     delete this.jobs[target];
     delete this.speedMark[target];
@@ -291,6 +295,7 @@ class App {
   private onJob(event: JobEvent) {
     const job = this.jobs[event.target];
     if (!job) return;
+    job.started = true;
     if (event.event === "stage") {
       Object.assign(job, { stage: event.stage, doneBytes: 0, totalBytes: 0 });
       delete this.speedMark[event.target];
@@ -373,7 +378,10 @@ class App {
 
   // ---- папки ----
 
-  openFolder = (target: string | null) => this.attempt(() => api.openFolder(target));
+  async openFolder(target: string | null) {
+    await this.saveNow(); // от настройки «своя папка» зависит, что открывать
+    await this.attempt(() => api.openFolder(target));
+  }
 
   async changeDataDir(reset: boolean) {
     await this.saveNow();

@@ -59,6 +59,26 @@ pub async fn install_files_with(
     Ok(())
 }
 
+/// На месте ли всё, что ставила `install_files`. Проверяем наличие, а не содержимое: это тысячи коротких обращений
+/// к диску в отдельном потоке, десятки миллисекунд.
+pub async fn files_present(paths: &LauncherPaths, version: &ResolvedVersion) -> bool {
+    let Ok(mut files) = core_tasks(paths, version) else { return false };
+    let mut folders = Vec::new();
+    if let Some(info) = &version.asset_index {
+        let Ok(index) = assets::read_index(&paths.asset_index(&info.id)).await else { return false };
+        files.extend(assets::object_tasks(paths, &index, ""));
+        if index.layout() == AssetLayout::Virtual {
+            folders.push(paths.virtual_assets(&info.id));
+        }
+    }
+    if version.libraries.iter().any(|lib| matches!(lib.kind, LibraryKind::Native { .. })) {
+        folders.push(paths.natives_dir(&version.id));
+    }
+    tokio::task::spawn_blocking(move || files.iter().all(|file| file.dest.is_file()) && folders.iter().all(|dir| dir.is_dir()))
+        .await
+        .unwrap_or(false)
+}
+
 fn task_from(spec: &FileSpec, dest: std::path::PathBuf) -> DownloadTask {
     DownloadTask { url: spec.url.clone(), dest, sha1: spec.sha1.clone(), size: spec.size }
 }

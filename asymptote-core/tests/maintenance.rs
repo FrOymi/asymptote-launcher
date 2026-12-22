@@ -24,6 +24,79 @@ async fn missing_library_is_restored_before_launch() {
 }
 
 #[tokio::test]
+async fn deleted_sounds_are_restored_before_launch() {
+    let fake = FakeMojang::start().await;
+    let root = tempfile::tempdir().unwrap();
+    let core = fake.core(root.path());
+    core.install_version("legacy-virtual", noop_progress(), CancellationToken::new()).await.unwrap();
+
+    std::fs::remove_dir_all(core.paths().asset_objects()).unwrap();
+    core.ensure_installed("legacy-virtual", noop_progress(), CancellationToken::new()).await.unwrap();
+    assert_eq!(walk(&core.paths().asset_objects()).len(), 2);
+
+    // Удалили всё, кроме отметки и описания версии: самый неприятный случай ручной «уборки».
+    std::fs::remove_dir_all(core.paths().assets()).unwrap();
+    std::fs::remove_dir_all(core.paths().libraries()).unwrap();
+    core.ensure_installed("legacy-virtual", noop_progress(), CancellationToken::new()).await.unwrap();
+    assert!(core.paths().virtual_assets("legacy").join("sound").join("one.ogg").is_file());
+
+    let hits = fake.server.hit_count();
+    core.ensure_installed("legacy-virtual", noop_progress(), CancellationToken::new()).await.unwrap();
+    assert_eq!(fake.server.hit_count(), hits, "an intact version starts without network");
+}
+
+#[tokio::test]
+async fn switching_separate_folders_never_touches_worlds() {
+    let root = tempfile::tempdir().unwrap();
+    let core = asymptote_core::Core::new(asymptote_core::LauncherPaths::new(root.path())).unwrap();
+    let shared = core.plain_game_dir("1.21.4", false).unwrap();
+    let own = core.plain_game_dir("1.21.4", true).unwrap();
+    assert_ne!(shared, own);
+    assert_eq!(shared, core.plain_game_dir("1.7.10", false).unwrap(), "the common folder is common");
+    assert_ne!(own, core.plain_game_dir("1.7.10", true).unwrap());
+    for bad in ["..", "../instances", "", "C:"] {
+        assert!(matches!(core.plain_game_dir(bad, true), Err(CoreError::InvalidName(_))), "{bad}");
+    }
+}
+
+/// Старые версии пишут миры в `%APPDATA%\.minecraft`: они должны попасть в игровую папку, а не в систему.
+#[cfg(windows)]
+#[tokio::test]
+async fn old_versions_keep_worlds_in_the_game_folder() {
+    let fake = FakeMojang::start().await;
+    let root = tempfile::tempdir().unwrap();
+    let core = fake.core(root.path());
+    let version = core.install_version("old-wrapper", noop_progress(), CancellationToken::new()).await.unwrap();
+    let (account, settings) = (Account::offline("Steve"), LaunchSettings::default());
+
+    let mut homes = Vec::new();
+    for separate in [false, true, false] {
+        let dir = core.plain_game_dir("old-wrapper", separate).unwrap();
+        let command = core.prepare_launch(&version, &account, &dir, &settings).await.unwrap();
+        let home = command.env.iter().find(|(name, _)| name == "APPDATA").unwrap().1.clone();
+        std::fs::create_dir_all(home.join(".minecraft").join("saves").join(format!("World {separate}"))).unwrap();
+        homes.push(home);
+    }
+    assert_eq!(homes[0], homes[2]);
+    assert_ne!(homes[0], homes[1], "both folders may be in use at the same time");
+    for separate in [false, true] {
+        let saves = core.plain_game_dir("old-wrapper", separate).unwrap().join("saves");
+        assert!(saves.join(format!("World {separate}")).is_dir());
+        assert_eq!(std::fs::read_dir(&saves).unwrap().count(), 1);
+    }
+
+    // Удаление версии убирает ссылки, но не то, на что они указывают.
+    core.delete_version("old-wrapper").await.unwrap();
+    assert!(!homes[0].exists());
+    assert!(core.plain_game_dir("old-wrapper", false).unwrap().join("saves").join("World false").is_dir());
+
+    // Современным версиям окружение не меняем.
+    let modern = core.install_version("legacy-ok", noop_progress(), CancellationToken::new()).await.unwrap();
+    let dir = core.plain_game_dir("legacy-ok", false).unwrap();
+    assert!(core.prepare_launch(&modern, &account, &dir, &settings).await.unwrap().env.is_empty());
+}
+
+#[tokio::test]
 async fn deleting_a_version_keeps_worlds_and_rejects_paths() {
     let fake = FakeMojang::start().await;
     let root = tempfile::tempdir().unwrap();

@@ -21,7 +21,7 @@ use serde::Deserialize;
 use sha1::{Digest, Sha1};
 use tokio_util::sync::CancellationToken;
 
-use crate::download::{fetch_bytes_with_retry, DownloadTask, Downloader, SERVICE_RETRIES};
+use crate::download::{fetch_bytes_with_retry, or_cancelled, DownloadTask, Downloader, SERVICE_RETRIES};
 use crate::error::{CoreError, IoContext, Result};
 use crate::mojang::resolve::{checked_file_name, checked_relative_path};
 use crate::paths::LauncherPaths;
@@ -147,7 +147,7 @@ pub async fn ensure_runtime_from(
     progress(ProgressEvent::Stage { stage: InstallStage::JavaRuntime });
     let client = downloader.client();
 
-    let index: RuntimeIndex = serde_json::from_slice(&fetch_bytes(client, index_url).await?)?;
+    let index: RuntimeIndex = serde_json::from_slice(&or_cancelled(cancel, fetch_bytes(client, index_url)).await??)?;
     let entry = index
         .0
         .get(key)
@@ -156,7 +156,7 @@ pub async fn ensure_runtime_from(
         .ok_or_else(|| unavailable(key))?;
 
     // Манифест компонента проверяем по sha1 из индекса.
-    let manifest_bytes = fetch_bytes(client, &entry.manifest.url).await?;
+    let manifest_bytes = or_cancelled(cancel, fetch_bytes(client, &entry.manifest.url)).await??;
     verify_bytes(&manifest_bytes, &entry.manifest, component)?;
     let manifest: ComponentManifest = serde_json::from_slice(&manifest_bytes)?;
 

@@ -135,7 +135,7 @@ pub struct FakeMojang {
 }
 
 impl FakeMojang {
-    /// Версии: `modern-ok`, `legacy-ok`, `legacy-crash`, `legacy-virtual`, `pre16-resources`, `future-java`.
+    /// Версии: `modern-ok`, `legacy-ok`, `legacy-crash`, `legacy-virtual`, `pre16-resources`, `future-java`, `old-wrapper`.
     pub async fn start() -> Self {
         let pending = reserve_server().await;
         let routes = build_routes(&|path: &str| pending.url(path));
@@ -219,6 +219,12 @@ fn build_routes(url: &dyn Fn(&str) -> String) -> HashMap<String, Vec<u8>> {
         })),
         ("legacy-crash", serde_json::json!({
             "id": "legacy-crash", "type": "release", "mainClass": "net.test.Crash", "minecraftArguments": legacy_args,
+            "assetIndex": index_info("objects", &index_objects, "objects.json"),
+            "downloads": { "client": client }, "libraries": [library]
+        })),
+        // Как 1.5.2: `--gameDir` есть, но миры всё равно пишутся в `%APPDATA%\.minecraft`.
+        ("old-wrapper", serde_json::json!({
+            "id": "old-wrapper", "type": "release", "mainClass": "net.minecraft.launchwrapper.Launch", "minecraftArguments": legacy_args,
             "assetIndex": index_info("objects", &index_objects, "objects.json"),
             "downloads": { "client": client }, "libraries": [library]
         })),
