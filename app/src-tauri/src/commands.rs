@@ -1,0 +1,454 @@
+//! Команды, которые вызывает интерфейс (`src/lib/api.ts`). Логика — в ядре, здесь только связка.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use asymptote_core::{
+    AuthFailure, CancellationToken, CoreError, DeviceCode, GameEvent, GameEventCallback, GameId, Instance, PlayerProfile,
+    ProgressCallback, ProgressEvent, RepairReport, VersionManifest,
+};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
+
+use crate::config;
+use crate::error::{AppError, AppResult};
+use crate::settings::{recommended_memory, AfterLaunch, Mode, Settings};
+use crate::state::{lock, AppState, REPAIR_JOB};
+
+// ---- что можно запустить ----
+
+/// Обычная версия (`v:1.21.4`) или сборка (`b:moya-sborka`). На фронтенде это просто строка-ключ.
+enum Target {
+    Version(String),
+    Build(String),
+}
+
+impl Target {
+    fn parse(key: &str) -> AppResult<Self> {
+        match key.split_once(':') {
+            Some(("v", id)) => Ok(Self::Version(id.to_string())),
+            Some(("b", id)) => Ok(Self::Build(id.to_string())),
+            _ => Err(AppError::new("invalid_name", key)),
+        }
+    }
+
+    /// Id версии, игровая папка и своя память сборки.
+    fn resolve(&self, state: &AppState) -> AppResult<(String, PathBuf, Option<u32>)> {
+        let core = state.core();
+        Ok(match self {
+            Self::Version(id) => {
+                let separate = state.settings().separate_folders;
+                let dir = if separate { core.paths().version_game_dir(id) } else { core.paths().instance_dir("default") };
+                (id.clone(), dir, None)
+            }
+            Self::Build(id) => {
+                let build = core.instance(id)?;
+                (build.version_id, core.paths().instance_dir(&build.id), build.max_memory_mb)
+            }
+        })
+    }
+}
+
+// ---- события ----
+
+#[derive(Clone, Serialize)]
+struct JobEvent {
+    target: String,
+    #[serde(flatten)]
+    event: ProgressEvent,
+}
+
+#[derive(Clone, Serialize)]
+struct TargetGameEvent {
+    target: String,
+    #[serde(flatten)]
+    event: GameEvent,
+}
+
+/// Регистрирует загрузку, чтобы её можно было отменить; при выходе из команды убирает запись сама.
+struct Job<'a> {
+    state: &'a AppState,
+    key: String,
+    cancel: CancellationToken,
+}
+
+impl<'a> Job<'a> {
+    fn start(state: &'a AppState, key: &str) -> AppResult<Self> {
+        let cancel = CancellationToken::new();
+        let mut jobs = lock(&state.jobs);
+        if jobs.contains_key(key) {
+            return Err(AppError::busy("already in progress"));
+        }
+        jobs.insert(key.to_string(), cancel.clone());
+        Ok(Self { state, key: key.to_string(), cancel })
+    }
+
+    fn progress(&self, app: &AppHandle) -> ProgressCallback {
+        let (app, target) = (app.clone(), self.key.clone());
+        Arc::new(move |event| {
+            let _ = app.emit("job", JobEvent { target: target.clone(), event });
+        })
+    }
+}
+
+impl Drop for Job<'_> {
+    fn drop(&mut self) {
+        lock(&self.state.jobs).remove(&self.key);
+    }
+}
+
+// ---- запуск интерфейса ----
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Library {
+    installed: Vec<String>,
+    builds: Vec<Instance>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunningGame {
+    game_id: GameId,
+    target: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Bootstrap {
+    settings: Settings,
+    library: Library,
+    manifest: Option<VersionManifest>,
+    account: Option<PlayerProfile>,
+    running: Vec<RunningGame>,
+    data_dir: String,
+    /// В пути есть кириллица: старые версии игры могут не запуститься.
+    non_ascii_path: bool,
+    microsoft_ready: bool,
+    total_memory_mb: u32,
+    recommended_memory_mb: u32,
+    /// `windows`, `osx` или `linux`.
+    os: String,
+    app_version: &'static str,
+}
+
+fn read_library(state: &AppState) -> AppResult<Library> {
+    let core = state.core();
+    Ok(Library { installed: core.installed_versions()?, builds: core.instances()? })
+}
+
+/// Всё, что нужно первому экрану, одним запросом и без сети.
+#[tauri::command]
+pub fn bootstrap(state: State<'_, AppState>) -> AppResult<Bootstrap> {
+    let core = state.core();
+    let running = lock(&state.running).iter().map(|(id, target)| RunningGame { game_id: *id, target: target.clone() }).collect();
+    Ok(Bootstrap {
+        settings: state.settings(),
+        library: read_library(&state)?,
+        manifest: core.cached_version_list()?,
+        account: state.accounts.profile(),
+        running,
+        data_dir: core.paths().root().display().to_string(),
+        non_ascii_path: core.paths().has_non_ascii(),
+        microsoft_ready: !config::ms_client_id().is_empty(),
+        total_memory_mb: state.total_memory_mb,
+        recommended_memory_mb: recommended_memory(state.total_memory_mb),
+        os: core.platform().os.clone(),
+        app_version: env!("CARGO_PKG_VERSION"),
+    })
+}
+
+#[tauri::command]
+pub async fn refresh_versions(state: State<'_, AppState>) -> AppResult<VersionManifest> {
+    Ok(state.core().fetch_version_list().await?)
+}
+
+#[tauri::command]
+pub fn library(state: State<'_, AppState>) -> AppResult<Library> {
+    read_library(&state)
+}
+
+/// Папка данных здесь не меняется (для неё `pick_data_dir`), а онлайн-режим требует аккаунта.
+#[tauri::command]
+pub fn save_settings(state: State<'_, AppState>, settings: Settings) -> AppResult<()> {
+    let has_account = state.accounts.profile().is_some();
+    state.update_settings(|current| {
+        let (data_dir, last_played) = (current.data_dir.take(), std::mem::take(&mut current.last_played));
+        *current = Settings { data_dir, last_played, ..settings };
+        if !has_account {
+            current.mode = Mode::Offline;
+        }
+    })?;
+    Ok(())
+}
+
+// ---- игра ----
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayResult {
+    game_id: GameId,
+    /// Microsoft недоступен: игра запущена без доступа к серверам с проверкой аккаунта.
+    disconnected: bool,
+}
+
+#[tauri::command]
+pub async fn play(app: AppHandle, state: State<'_, AppState>, target: String) -> AppResult<PlayResult> {
+    let (version_id, game_dir, build_memory) = Target::parse(&target)?.resolve(&state)?;
+    let job = Job::start(&state, &target)?;
+    if lock(&state.running).values().any(|t| *t == target) {
+        return Err(AppError::busy("already running"));
+    }
+    let core = state.core();
+    let (account, disconnected) = state.account().await?;
+    let version = core.ensure_installed(&version_id, job.progress(&app), job.cancel.clone()).await?;
+    if job.cancel.is_cancelled() {
+        return Err(CoreError::Cancelled.into());
+    }
+
+    let settings = state.settings();
+    let launch = settings.launch_settings(build_memory, state.total_memory_mb);
+    let on_event: GameEventCallback = {
+        let (app, target) = (app.clone(), target.clone());
+        Arc::new(move |event| on_game_event(&app, &target, event))
+    };
+    let game_id = state.games.start(&core, &version, &account, &game_dir, &launch, on_event).await?;
+
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    state.update_settings(|s| {
+        s.last_played.insert(target, now);
+    })?;
+    Ok(PlayResult { game_id, disconnected })
+}
+
+fn on_game_event(app: &AppHandle, target: &str, event: GameEvent) {
+    let state = app.state::<AppState>();
+    let hide = state.settings().after_launch == AfterLaunch::Hide;
+    let window = app.get_webview_window("main");
+    match &event {
+        GameEvent::Started { game_id, .. } => {
+            lock(&state.running).insert(*game_id, target.to_string());
+            if let Some(window) = window.filter(|_| hide) {
+                let _ = window.hide();
+            }
+        }
+        GameEvent::Exited { game_id, .. } => {
+            let last = {
+                let mut running = lock(&state.running);
+                running.remove(game_id);
+                running.is_empty()
+            };
+            // Настройку могли сменить, пока игра шла, поэтому возвращаем окно в любом случае.
+            if let Some(window) = window.filter(|_| last) {
+                let _ = window.show();
+            }
+        }
+        GameEvent::Log { .. } => {}
+    }
+    let _ = app.emit("game", TargetGameEvent { target: target.to_string(), event });
+}
+
+/// Поставить, ничего не запуская; `repair` — проверить каждый файл.
+#[tauri::command]
+pub async fn install(app: AppHandle, state: State<'_, AppState>, target: String, repair: bool) -> AppResult<()> {
+    let (version_id, ..) = Target::parse(&target)?.resolve(&state)?;
+    if repair && version_is_running(&state, &version_id)? {
+        return Err(AppError::busy("the version is running"));
+    }
+    let job = Job::start(&state, &target)?;
+    let core = state.core();
+    if repair {
+        core.repair_version(&version_id, job.progress(&app), job.cancel.clone()).await?;
+    } else {
+        core.ensure_installed(&version_id, job.progress(&app), job.cancel.clone()).await?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn cancel_job(state: State<'_, AppState>, target: String) {
+    if let Some(cancel) = lock(&state.jobs).get(&target) {
+        cancel.cancel();
+    }
+}
+
+#[tauri::command]
+pub fn kill_game(state: State<'_, AppState>, game_id: GameId) -> bool {
+    state.games.kill(game_id)
+}
+
+/// Запущена ли версия — сама по себе или внутри сборки: её файлы сейчас нельзя трогать.
+fn version_is_running(state: &AppState, version_id: &str) -> AppResult<bool> {
+    Ok(state.games.running().iter().any(|game| game.version == version_id))
+}
+
+fn target_is_busy(state: &AppState, target: &str) -> bool {
+    lock(&state.jobs).contains_key(target) || lock(&state.running).values().any(|t| t == target)
+}
+
+// ---- удаление и сборки ----
+
+/// `with_worlds` относится только к отдельной папке версии: общую папку (`default`) не удаляем никогда.
+#[tauri::command]
+pub async fn delete_version(state: State<'_, AppState>, id: String, with_worlds: bool) -> AppResult<()> {
+    if version_is_running(&state, &id)? || !lock(&state.jobs).is_empty() {
+        return Err(AppError::busy("the version is in use"));
+    }
+    let core = state.core();
+    core.delete_version(&id).await?;
+    if with_worlds {
+        move_to_trash(core.paths().version_game_dir(&id)).await?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn create_build(state: State<'_, AppState>, name: String, version_id: String) -> AppResult<Instance> {
+    Ok(state.core().create_instance(&name, &version_id)?)
+}
+
+#[tauri::command]
+pub fn update_build(state: State<'_, AppState>, id: String, name: String, max_memory_mb: Option<u32>) -> AppResult<Instance> {
+    Ok(state.core().update_instance(&id, &name, max_memory_mb)?)
+}
+
+/// Папка сборки с мирами и модами уходит в корзину системы: случайное удаление можно отменить.
+#[tauri::command]
+pub async fn delete_build(state: State<'_, AppState>, id: String) -> AppResult<()> {
+    if target_is_busy(&state, &format!("b:{id}")) {
+        return Err(AppError::busy("the build is in use"));
+    }
+    let core = state.core();
+    let build = core.instance(&id)?;
+    move_to_trash(core.paths().instance_dir(&build.id)).await
+}
+
+async fn move_to_trash(dir: PathBuf) -> AppResult<()> {
+    if !dir.exists() {
+        return Ok(());
+    }
+    let result = tokio::task::spawn_blocking(move || trash::delete(dir)).await;
+    match result {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(err)) => Err(AppError::new("trash", err.to_string())),
+        Err(err) => Err(AppError::new("trash", err.to_string())),
+    }
+}
+
+// ---- обслуживание и папки ----
+
+#[tauri::command]
+pub async fn repair_launcher(app: AppHandle, state: State<'_, AppState>) -> AppResult<RepairReport> {
+    if !lock(&state.running).is_empty() || !lock(&state.jobs).is_empty() {
+        return Err(AppError::busy("a download or a game is in progress"));
+    }
+    let job = Job::start(&state, REPAIR_JOB)?;
+    Ok(state.core().repair_launcher(job.progress(&app), job.cancel.clone()).await?)
+}
+
+/// Открывает игровую папку (миры, моды) или, без `target`, папку лаунчера.
+#[tauri::command]
+pub fn open_folder(app: AppHandle, state: State<'_, AppState>, target: Option<String>) -> AppResult<()> {
+    let dir = match target {
+        Some(target) => Target::parse(&target)?.resolve(&state)?.1,
+        None => state.core().paths().root().to_path_buf(),
+    };
+    std::fs::create_dir_all(&dir)?;
+    app.opener().open_path(dir.to_string_lossy(), None::<&str>).map_err(|err| AppError::new("io", err.to_string()))
+}
+
+/// Спрашивает новую папку. `false` — пользователь передумал. После `true` интерфейс перечитывает `bootstrap`.
+#[tauri::command]
+pub async fn pick_data_dir(app: AppHandle, state: State<'_, AppState>) -> AppResult<bool> {
+    let Some(dir) = app.dialog().file().blocking_pick_folder().and_then(|path| path.into_path().ok()) else {
+        return Ok(false);
+    };
+    state.set_data_dir(Some(dir))?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub fn reset_data_dir(state: State<'_, AppState>) -> AppResult<()> {
+    state.set_data_dir(None).map(|_| ())
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct JavaChoice {
+    path: PathBuf,
+    major: u32,
+}
+
+/// Выбор своей Java. Файл сразу проверяется запуском `java -version`.
+#[tauri::command]
+pub async fn pick_java(app: AppHandle) -> AppResult<Option<JavaChoice>> {
+    let mut dialog = app.dialog().file();
+    if cfg!(windows) {
+        dialog = dialog.add_filter("java.exe", &["exe"]);
+    }
+    let Some(path) = dialog.blocking_pick_file().and_then(|path| path.into_path().ok()) else {
+        return Ok(None);
+    };
+    match asymptote_core::java::probe(&path).await {
+        Some(java) => Ok(Some(JavaChoice { path: java.path, major: java.major })),
+        None => Err(AppError::new("not_java", path.display().to_string())),
+    }
+}
+
+// ---- вход через Microsoft ----
+
+#[tauri::command]
+pub async fn login_start(state: State<'_, AppState>) -> AppResult<DeviceCode> {
+    let code = state.core().microsoft_auth(config::ms_client_id())?.start().await?;
+    let previous = lock(&state.login).replace((code.clone(), CancellationToken::new()));
+    if let Some((_, cancel)) = previous {
+        cancel.cancel();
+    }
+    Ok(code)
+}
+
+/// Адрес берём из ответа Microsoft, а не от интерфейса, чтобы команда не могла открыть что угодно.
+#[tauri::command]
+pub fn login_open_page(app: AppHandle, state: State<'_, AppState>) -> AppResult<()> {
+    let url = lock(&state.login).as_ref().map(|(code, _)| code.verification_uri.clone());
+    match url.filter(|url| url.starts_with("https://")) {
+        Some(url) => app.opener().open_url(url, None::<&str>).map_err(|err| AppError::new("io", err.to_string())),
+        None => Err(CoreError::Auth(AuthFailure::CodeExpired).into()),
+    }
+}
+
+#[derive(Serialize)]
+pub struct LoginResult {
+    profile: PlayerProfile,
+    /// `false` — хранилище паролей недоступно, после перезапуска придётся войти снова.
+    remembered: bool,
+}
+
+/// Ждёт подтверждения в браузере. При успехе включает онлайн-режим; прежний аккаунт заменяется.
+#[tauri::command]
+pub async fn login_wait(state: State<'_, AppState>) -> AppResult<LoginResult> {
+    let (code, cancel) = lock(&state.login).clone().ok_or(CoreError::Auth(AuthFailure::CodeExpired))?;
+    let session = state.core().microsoft_auth(config::ms_client_id())?.wait(&code, &cancel).await?;
+    let remembered = state.accounts.save(&session).await?;
+    let profile = session.profile.clone();
+    *state.session.lock().await = Some(session);
+    state.update_settings(|s| s.mode = Mode::Online)?;
+    Ok(LoginResult { profile, remembered })
+}
+
+#[tauri::command]
+pub fn login_cancel(state: State<'_, AppState>) {
+    if let Some((_, cancel)) = lock(&state.login).take() {
+        cancel.cancel();
+    }
+}
+
+#[tauri::command]
+pub async fn logout(state: State<'_, AppState>) -> AppResult<()> {
+    *state.session.lock().await = None;
+    state.accounts.clear().await;
+    state.update_settings(|s| s.mode = Mode::Offline)?;
+    Ok(())
+}

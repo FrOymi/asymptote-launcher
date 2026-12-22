@@ -1,0 +1,108 @@
+{
+  "_comment": "Упрощённый манифест в формате 1.7.10 (написан вручную по структуре настоящего, не скачан). Замени на реальный файл из Mojang API, когда будет доступ.",
+  "id": "1.7.10",
+  "time": "2014-05-14T17:29:23+02:00",
+  "releaseTime": "2014-05-14T17:29:23+02:00",
+  "type": "release",
+  "minecraftArguments": "--username ${auth_player_name} --version ${version_name} --gameDir ${game_directory} --assetsDir ${assets_root} --assetIndex ${assets_index_name} --uuid ${auth_uuid} --accessToken ${auth_access_token} --userProperties ${user_properties} --userType ${user_type}",
+  "minimumLauncherVersion": 14,
+  "assets": "1.7.10",
+  "assetIndex": {
+    "id": "1.7.10",
+    "sha1": "1111111111111111111111111111111111111111",
+    "size": 100,
+    "totalSize": 1000,
+    "url": "https://example.invalid/indexes/1.7.10.json"
+  },
+  "downloads": {
+    "client": {
+      "sha1": "2222222222222222222222222222222222222222",
+      "size": 5000,
+      "url": "https://example.invalid/1.7.10/client.jar"
+    }
+  },
+  "libraries": [
+    {
+      "name": "com.mojang:authlib:1.5.21",
+      "downloads": {
+        "artifact": {
+          "path": "com/mojang/authlib/1.5.21/authlib-1.5.21.jar",
+          "sha1": "3333333333333333333333333333333333333333",
+          "size": 10,
+          "url": "https://libraries.minecraft.net/com/mojang/authlib/1.5.21/authlib-1.5.21.jar"
+        }
+      }
+    },
+    {
+      "name": "org.lwjgl.lwjgl:lwjgl:2.9.1",
+      "downloads": {
+        "artifact": {
+          "path": "org/lwjgl/lwjgl/lwjgl/2.9.1/lwjgl-2.9.1.jar",
+          "sha1": "4444444444444444444444444444444444444444",
+          "size": 20,
+          "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl/2.9.1/lwjgl-2.9.1.jar"
+        }
+      }
+    },
+    {
+      "name": "org.lwjgl.lwjgl:lwjgl-platform:2.9.1",
+      "natives": { "linux": "natives-linux", "windows": "natives-windows", "osx": "natives-osx" },
+      "extract": { "exclude": ["META-INF/"] },
+      "downloads": {
+        "classifiers": {
+          "natives-linux": {
+            "path": "org/lwjgl/lwjgl/lwjgl-platform/2.9.1/lwjgl-platform-2.9.1-natives-linux.jar",
+            "sha1": "5555555555555555555555555555555555555555", "size": 30,
+            "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl-platform/2.9.1/lwjgl-platform-2.9.1-natives-linux.jar"
+          },
+          "natives-windows": {
+            "path": "org/lwjgl/lwjgl/lwjgl-platform/2.9.1/lwjgl-platform-2.9.1-natives-windows.jar",
+            "sha1": "6666666666666666666666666666666666666666", "size": 40,
+            "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl-platform/2.9.1/lwjgl-platform-2.9.1-natives-windows.jar"
+          },
+          "natives-osx": {
+            "path": "org/lwjgl/lwjgl/lwjgl-platform/2.9.1/lwjgl-platform-2.9.1-natives-osx.jar",
+            "sha1": "7777777777777777777777777777777777777777", "size": 50,
+            "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl-platform/2.9.1/lwjgl-platform-2.9.1-natives-osx.jar"
+          }
+        }
+      }
+    },
+    {
+      "name": "net.java.jinput:jinput-platform:2.0.5",
+      "natives": { "linux": "natives-linux", "windows": "natives-windows", "osx": "natives-osx" },
+      "extract": { "exclude": ["META-INF/"] },
+      "downloads": {
+        "classifiers": {
+          "natives-linux": {
+            "path": "net/java/jinput/jinput-platform/2.0.5/jinput-platform-2.0.5-natives-linux.jar",
+            "sha1": "8888888888888888888888888888888888888888", "size": 60,
+            "url": "https://libraries.minecraft.net/net/java/jinput/jinput-platform/2.0.5/jinput-platform-2.0.5-natives-linux.jar"
+          },
+          "natives-windows": {
+            "path": "net/java/jinput/jinput-platform/2.0.5/jinput-platform-2.0.5-natives-windows.jar",
+            "sha1": "9999999999999999999999999999999999999999", "size": 70,
+            "url": "https://libraries.minecraft.net/net/java/jinput/jinput-platform/2.0.5/jinput-platform-2.0.5-natives-windows.jar"
+          },
+          "natives-osx": {
+            "path": "net/java/jinput/jinput-platform/2.0.5/jinput-platform-2.0.5-natives-osx.jar",
+            "sha1": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "size": 80,
+            "url": "https://libraries.minecraft.net/net/java/jinput/jinput-platform/2.0.5/jinput-platform-2.0.5-natives-osx.jar"
+          }
+        }
+      }
+    },
+    {
+      "name": "some.mac:only:1.0",
+      "rules": [ { "action": "allow", "os": { "name": "osx" } } ],
+      "downloads": {
+        "artifact": {
+          "path": "some/mac/only/1.0/only-1.0.jar",
+          "sha1": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "size": 90,
+          "url": "https://libraries.minecraft.net/some/mac/only/1.0/only-1.0.jar"
+        }
+      }
+    }
+  ],
+  "mainClass": "net.minecraft.client.main.Main"
+}

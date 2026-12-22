@@ -1,0 +1,424 @@
+// Состояние интерфейса и действия над ним. Экраны читают `app` и вызывают его методы, сами с программой не общаются.
+
+import { setLight, setTheme } from "../design/light";
+import type { Scene } from "../design/scene";
+import { DEFAULT_THEME, type Theme } from "../design/themes";
+import { api } from "./api";
+import { errorText, toError } from "./errors";
+import type { AppError, Bootstrap, Build, JobEvent, Manifest, Mode, Profile, Settings, Stage, VersionKind } from "./types";
+
+const LOG_LIMIT = 3000;
+/** Пока ждём подтверждения входа, лампа горит вполнакала. */
+const WARMING_UP = 0.15;
+
+export type Screen = "home" | "add" | "settings";
+
+export interface Job {
+  kind: "play" | "install" | "repair";
+  stage: Stage;
+  doneBytes: number;
+  totalBytes: number;
+  /** Байт в секунду. */
+  speed: number;
+  cancelling: boolean;
+}
+
+/** Строка списка слева: сборка или обычная версия. */
+export interface Entry {
+  target: string;
+  versionId: string;
+  title: string;
+  build: Build | null;
+  installed: boolean;
+  kind: VersionKind | null;
+}
+
+/** Доля каждого этапа в общей полосе: иначе полоса трижды начиналась бы с нуля. */
+const STAGES: Record<Stage, [from: number, to: number]> = {
+  resolvingVersion: [0, 0.02],
+  coreFiles: [0.02, 0.3],
+  assets: [0.3, 0.75],
+  natives: [0.75, 0.76],
+  javaRuntime: [0.76, 1],
+  done: [1, 1],
+};
+
+export const LAUNCHER_JOB = "launcher";
+
+class App {
+  ready = $state(false);
+  screen = $state<Screen>("home");
+  settings = $state<Settings>(null!);
+  info = $state<Omit<Bootstrap, "settings" | "library" | "manifest" | "account" | "running">>(null!);
+  manifest = $state.raw<Manifest | null>(null);
+  manifestFailed = $state(false);
+  installed = $state.raw<string[]>([]);
+  builds = $state.raw<Build[]>([]);
+  account = $state.raw<Profile | null>(null);
+
+  jobs = $state<Record<string, Job>>({});
+  /** target → id игры */
+  running = $state<Record<string, number>>({});
+  /** target → код выхода упавшей игры */
+  crashed = $state<Record<string, number | null>>({});
+  logs = $state.raw<Record<string, { text: string; error: boolean }[]>>({});
+
+  toast = $state<{ text: string; error: boolean } | null>(null);
+  loginOpen = $state(false);
+
+  scene: Scene | null = null;
+  private toastTimer = 0;
+  private saveTimer = 0;
+  private pendingLogs: Record<string, { text: string; error: boolean }[]> = {};
+  private logTimer = 0;
+  private speedMark: Record<string, { at: number; bytes: number }> = {};
+
+  // ---- список и выбор ----
+
+  private kinds = $derived(new Map(this.manifest?.versions.map((v) => [v.id, v.type]) ?? []));
+
+  private versionEntry(id: string): Entry {
+    return {
+      target: `v:${id}`,
+      versionId: id,
+      title: id,
+      build: null,
+      installed: this.installed.includes(id),
+      kind: this.kinds.get(id) ?? null,
+    };
+  }
+
+  buildEntries: Entry[] = $derived(
+    this.builds.map((build) => ({
+      target: `b:${build.id}`,
+      versionId: build.versionId,
+      title: build.name,
+      build,
+      installed: this.installed.includes(build.versionId),
+      kind: this.kinds.get(build.versionId) ?? null,
+    })),
+  );
+
+  /** Установленные версии, новые сверху, плюс те, что сейчас ставятся или выбраны. */
+  versionEntries: Entry[] = $derived.by(() => {
+    const ids = new Set(this.installed);
+    for (const target of [...Object.keys(this.jobs), this.settings?.lastTarget ?? ""]) {
+      if (target.startsWith("v:")) ids.add(target.slice(2));
+    }
+    // Самый первый запуск: сразу предлагаем последнюю версию, чтобы играть можно было в одно нажатие.
+    if (!ids.size && !this.builds.length && this.manifest) ids.add(this.manifest.latest.release);
+    const order = new Map(this.manifest?.versions.map((v, i) => [v.id, i]) ?? []);
+    return [...ids].sort((a, b) => (order.get(a) ?? 1e9) - (order.get(b) ?? 1e9)).map((id) => this.versionEntry(id));
+  });
+
+  current: Entry | null = $derived.by(() => {
+    const all = [...this.buildEntries, ...this.versionEntries];
+    return all.find((e) => e.target === this.settings?.lastTarget) ?? all[0] ?? null;
+  });
+
+  select(target: string) {
+    this.settings.lastTarget = target;
+    this.screen = "home";
+    this.save();
+  }
+
+  progress(job: Job): number {
+    const [from, to] = STAGES[job.stage];
+    const part = job.totalBytes > 0 ? Math.min(1, job.doneBytes / job.totalBytes) : 0;
+    return from + (to - from) * part;
+  }
+
+  // ---- старт ----
+
+  async start() {
+    const data = await api.bootstrap();
+    this.fill(data);
+    setTheme(this.theme);
+    setLight(this.settings.mode === "online" ? 1 : 0, true);
+    await Promise.all([api.onJob((e) => this.onJob(e)), api.onGame((e) => this.onGame(e))]);
+    this.ready = true;
+    void this.refreshManifest();
+  }
+
+  private fill({ settings, library, manifest, account, running, ...info }: Bootstrap) {
+    this.settings = settings;
+    this.installed = library.installed;
+    this.builds = library.builds;
+    this.manifest = manifest ?? this.manifest;
+    this.account = account;
+    this.running = Object.fromEntries(running.map((g) => [g.target, g.gameId]));
+    this.info = info;
+  }
+
+  async refreshManifest() {
+    this.manifestFailed = false;
+    try {
+      this.manifest = await api.refreshVersions();
+    } catch {
+      this.manifestFailed = true; // остаётся сохранённый список, если он был
+    }
+  }
+
+  private async refreshLibrary() {
+    const library = await api.library();
+    this.installed = library.installed;
+    this.builds = library.builds;
+  }
+
+  // ---- настройки ----
+
+  /** Сохраняет с небольшой задержкой: ползунки и ввод меняют настройки много раз подряд. */
+  save() {
+    clearTimeout(this.saveTimer);
+    this.saveTimer = window.setTimeout(() => void this.saveNow(), 250);
+  }
+
+  async saveNow() {
+    clearTimeout(this.saveTimer);
+    await this.attempt(() => api.saveSettings($state.snapshot(this.settings)));
+  }
+
+  get theme(): Theme {
+    return this.settings?.theme ?? DEFAULT_THEME;
+  }
+
+  setTheme(theme: Theme) {
+    this.settings.theme = theme;
+    setTheme($state.snapshot(theme));
+    this.save();
+  }
+
+  /** Показать цвета другого режима, не переключая сам режим (настройка цветов). */
+  previewLight(mode: Mode) {
+    setLight(mode === "online" ? 1 : 0);
+  }
+
+  // ---- режимы и аккаунт ----
+
+  async switchMode() {
+    if (this.settings.mode === "online") return this.applyMode("offline");
+    if (this.account) return this.applyMode("online");
+    this.openLogin();
+  }
+
+  private async applyMode(mode: Mode) {
+    this.settings.mode = mode;
+    setLight(mode === "online" ? 1 : 0);
+    await this.saveNow();
+  }
+
+  openLogin() {
+    this.loginOpen = true;
+    if (this.settings.mode === "offline") setLight(WARMING_UP);
+  }
+
+  closeLogin() {
+    this.loginOpen = false;
+    setLight(this.settings.mode === "online" ? 1 : 0);
+  }
+
+  loggedIn(profile: Profile, remembered: boolean) {
+    this.account = profile;
+    this.settings.mode = "online";
+    this.closeLogin();
+    this.say(remembered ? `Вы вошли как ${profile.name}` : `Вы вошли как ${profile.name}. Система не дала сохранить вход: после перезапуска понадобится войти снова.`);
+  }
+
+  async logout() {
+    if (!(await this.attempt(() => api.logout()))) return;
+    this.account = null;
+    this.settings.mode = "offline";
+    setLight(0);
+    this.say("Вы вышли из аккаунта");
+  }
+
+  // ---- игра и загрузки ----
+
+  async play(entry: Entry) {
+    const { target } = entry;
+    delete this.crashed[target];
+    await this.saveNow(); // программа берёт ник и память из сохранённых настроек
+    if (entry.installed) this.scene?.rush();
+    await this.runJob(target, "play", async () => {
+      const { disconnected } = await api.play(target);
+      this.settings.lastPlayed[target] = Math.floor(Date.now() / 1000);
+      if (disconnected) this.say("Нет связи с Microsoft: на серверы с проверкой аккаунта зайти не получится.");
+    });
+  }
+
+  async install(target: string) {
+    await this.runJob(target, "install", () => api.install(target, false));
+  }
+
+  async repair(entry: Entry) {
+    const done = await this.runJob(entry.target, "repair", () => api.install(entry.target, true));
+    if (done) {
+      delete this.crashed[entry.target];
+      this.say(`${entry.title}: файлы проверены и исправны`);
+    }
+  }
+
+  async repairLauncher() {
+    let checked = 0;
+    const done = await this.runJob(LAUNCHER_JOB, "repair", async () => {
+      checked = (await api.repairLauncher()).checkedVersions;
+    });
+    if (done) this.say(checked ? "Лаунчер починен: все установленные версии проверены" : "Лаунчер починен: временные файлы убраны");
+  }
+
+  async cancel(target: string) {
+    const job = this.jobs[target];
+    if (!job) return;
+    job.cancelling = true;
+    await api.cancelJob(target);
+  }
+
+  async stop(target: string) {
+    const gameId = this.running[target];
+    if (gameId !== undefined) await api.killGame(gameId);
+  }
+
+  private async runJob(target: string, kind: Job["kind"], work: () => Promise<void>): Promise<boolean> {
+    if (this.jobs[target]) return false;
+    this.jobs[target] = { kind, stage: "resolvingVersion", doneBytes: 0, totalBytes: 0, speed: 0, cancelling: false };
+    const done = await this.attempt(work);
+    delete this.jobs[target];
+    delete this.speedMark[target];
+    await this.attempt(() => this.refreshLibrary());
+    return done;
+  }
+
+  private onJob(event: JobEvent) {
+    const job = this.jobs[event.target];
+    if (!job) return;
+    if (event.event === "stage") {
+      Object.assign(job, { stage: event.stage, doneBytes: 0, totalBytes: 0 });
+      delete this.speedMark[event.target];
+      return;
+    }
+    job.doneBytes = event.doneBytes;
+    job.totalBytes = event.totalBytes;
+    const now = performance.now();
+    const mark = this.speedMark[event.target];
+    if (!mark) this.speedMark[event.target] = { at: now, bytes: event.doneBytes };
+    else if (now - mark.at > 700) {
+      job.speed = Math.max(0, ((event.doneBytes - mark.bytes) / (now - mark.at)) * 1000);
+      this.speedMark[event.target] = { at: now, bytes: event.doneBytes };
+    }
+  }
+
+  private onGame(event: Parameters<Parameters<typeof api.onGame>[0]>[0]) {
+    const { target } = event;
+    if (event.event === "started") {
+      this.running[target] = event.gameId;
+      this.logs = { ...this.logs, [target]: [] };
+    } else if (event.event === "log") {
+      (this.pendingLogs[target] ??= []).push({ text: event.line, error: event.stream === "stderr" });
+      // Игра печатает сотни строк в секунду: показываем их пачками.
+      this.logTimer ||= window.setTimeout(() => this.flushLogs(), 200);
+    } else {
+      delete this.running[target];
+      this.flushLogs();
+      if (!event.killed && event.exitCode !== 0) this.crashed[target] = event.exitCode;
+    }
+  }
+
+  private flushLogs() {
+    clearTimeout(this.logTimer);
+    this.logTimer = 0;
+    const logs = { ...this.logs };
+    for (const [target, lines] of Object.entries(this.pendingLogs)) {
+      logs[target] = [...(logs[target] ?? []), ...lines].slice(-LOG_LIMIT);
+    }
+    this.pendingLogs = {};
+    this.logs = logs;
+  }
+
+  // ---- сборки и удаление ----
+
+  /** Добавляет версию или, если задано имя, новую сборку, и начинает загрузку. */
+  async add(versionId: string, name: string) {
+    let target = `v:${versionId}`;
+    if (name.trim()) {
+      const created = await this.attempt(async () => {
+        target = `b:${(await api.createBuild(name, versionId)).id}`;
+        await this.refreshLibrary();
+      });
+      if (!created) return;
+    }
+    this.select(target);
+    if (!this.installed.includes(versionId)) await this.install(target);
+  }
+
+  async updateBuild(id: string, name: string, maxMemoryMb: number | null) {
+    return this.attempt(async () => {
+      await api.updateBuild(id, name, maxMemoryMb);
+      await this.refreshLibrary();
+    });
+  }
+
+  async remove(entry: Entry, withWorlds: boolean) {
+    const done = await this.attempt(async () => {
+      if (entry.build) await api.deleteBuild(entry.build.id);
+      else await api.deleteVersion(entry.versionId, withWorlds);
+      if (this.settings.lastTarget === entry.target) this.settings.lastTarget = null;
+      await this.refreshLibrary();
+    });
+    if (done) {
+      this.save();
+      this.say(entry.build ? `Сборка «${entry.title}» в корзине` : `Версия ${entry.title} удалена`);
+    }
+    return done;
+  }
+
+  // ---- папки ----
+
+  openFolder = (target: string | null) => this.attempt(() => api.openFolder(target));
+
+  async changeDataDir(reset: boolean) {
+    await this.saveNow();
+    await this.attempt(async () => {
+      if (reset) await api.resetDataDir();
+      else if (!(await api.pickDataDir())) return;
+      this.manifest = null;
+      this.fill(await api.bootstrap());
+      this.say("Папка изменена");
+      void this.refreshManifest();
+    });
+  }
+
+  async pickJava() {
+    await this.attempt(async () => {
+      const java = await api.pickJava();
+      if (!java) return;
+      this.settings.javaPath = java.path;
+      this.save();
+      this.say(`Выбрана Java ${java.major}`);
+    });
+  }
+
+  // ---- сообщения ----
+
+  say(text: string, error = false) {
+    this.toast = { text, error };
+    clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => (this.toast = null), error ? 9000 : 4500);
+  }
+
+  /** Выполняет действие; ошибку показывает пользователю. Отмена — не ошибка. */
+  async attempt(work: () => Promise<unknown>): Promise<boolean> {
+    try {
+      await work();
+      return true;
+    } catch (e) {
+      const error: AppError = toError(e);
+      if (error.kind === "cancelled") return false;
+      console.error(error.kind, error.message);
+      if (error.kind === "auth_session_expired" && this.settings.mode === "online") this.openLogin();
+      this.say(errorText(error), true);
+      return false;
+    }
+  }
+}
+
+export const app = new App();

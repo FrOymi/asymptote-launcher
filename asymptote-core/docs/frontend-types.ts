@@ -1,0 +1,99 @@
+// TypeScript-типы для данных, которые ядро отдаёт фронтенду (JSON, camelCase).
+//
+// Формат закреплён тестами в tests/api_contract.rs: если там что-то меняется, меняйте и этот файл.
+
+// ---- прогресс установки (событие, которое вы эмитите из колбэка ProgressCallback) ----
+
+export type InstallStage =
+  | "resolvingVersion" // скачиваем и разбираем манифесты
+  | "coreFiles"        // client.jar, библиотеки, конфиг логов, индекс ассетов
+  | "assets"           // звуки, языки и т.д.
+  | "natives"          // распаковка нативных библиотек (старые версии)
+  | "javaRuntime"      // скачивание Java от Mojang (только если её ещё нет)
+  | "done";
+
+export type ProgressEvent =
+  | { event: "stage"; stage: InstallStage }
+  | { event: "download"; doneFiles: number; totalFiles: number; doneBytes: number; totalBytes: number };
+
+// ---- игра (GameManager) ----
+
+export type GameId = number;
+
+export type GameEvent =
+  | { event: "started"; gameId: GameId; pid: number | null; version: string }
+  | { event: "log"; gameId: GameId; stream: "stdout" | "stderr"; line: string }
+  // killed: игру остановили через kill; exitCode бывает null, если процесс убит сигналом
+  | { event: "exited"; gameId: GameId; exitCode: number | null; killed: boolean };
+
+export interface RunningGameInfo {
+  gameId: GameId;
+  version: string;
+  pid: number | null;
+}
+
+// ---- ошибки: команда Tauri при ошибке отклоняет промис таким объектом ----
+
+export type CoreErrorKind =
+  | "io"
+  | "network"
+  | "json"
+  | "archive"
+  | "no_data_dir"
+  | "version_not_found"
+  | "invalid_manifest"
+  | "unsupported"
+  | "download_failed"
+  | "integrity"
+  | "java_not_found"
+  | "java_runtime_unavailable"
+  | "invalid_name"
+  | "instance_not_found"
+  // вход через Microsoft
+  | "auth_not_configured"
+  | "auth_app_not_approved"
+  | "auth_declined"
+  | "auth_code_expired"
+  | "auth_session_expired"
+  | "auth_no_xbox_profile"
+  | "auth_region_blocked"
+  | "auth_child_account"
+  | "auth_age_verification"
+  | "auth_no_minecraft"
+  | "auth_failed"
+  | "cancelled";
+
+export interface CoreError {
+  kind: CoreErrorKind; // стабильный идентификатор: по нему строят логику и локализацию
+  message: string;     // текст для логов (на английском)
+}
+
+// ---- настройки запуска: можно присылать только изменённые поля ----
+
+export interface LaunchSettings {
+  javaPath: string | null;       // null — подобрать Java автоматически
+  minMemoryMb: number | null;
+  maxMemoryMb: number | null;
+  extraJvmArgs: string[];
+  extraGameArgs: string[];
+  resolution: { width: number; height: number } | null;
+  launcherName: string;
+  launcherVersion: string;
+}
+
+// ---- список версий Mojang ----
+
+export type VersionKind = "release" | "snapshot" | "old_beta" | "old_alpha" | "other";
+
+export interface VersionEntry {
+  id: string;
+  type: VersionKind;
+  url: string;
+  sha1: string | null;
+  releaseTime: string | null;
+}
+
+export interface VersionManifest {
+  latest: { release: string; snapshot: string };
+  versions: VersionEntry[];
+}

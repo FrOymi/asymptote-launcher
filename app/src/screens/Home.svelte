@@ -1,0 +1,169 @@
+<script lang="ts">
+  import { app, type Entry, type Job } from "../lib/app.svelte";
+  import { isValidNick, KIND_NAMES, lastPlayedText, megabytes } from "../lib/format";
+  import type { Stage } from "../lib/types";
+  import PlayButton from "../ui/PlayButton.svelte";
+  import EditBuild from "./EditBuild.svelte";
+  import Log from "./Log.svelte";
+  import Remove from "./Remove.svelte";
+
+  let button = $state<HTMLElement>();
+  let nickInput = $state<HTMLInputElement>();
+  let nickTouched = $state(false);
+  let dialog = $state<"edit" | "remove" | "log" | null>(null);
+
+  const entry = $derived(app.current);
+  const job = $derived(entry ? app.jobs[entry.target] : undefined);
+  const running = $derived(!!entry && app.running[entry.target] !== undefined);
+  const crashed = $derived(!!entry && entry.target in app.crashed);
+  const online = $derived(app.settings.mode === "online");
+  const nickOk = $derived(isValidNick(app.settings.nick));
+
+  // Название занимает всю ширину колонки: чем оно короче, тем крупнее. Очень длинные переносятся на вторую строку.
+  const [TITLE_WIDTH, BIGGEST, SMALLEST] = [370, 176, 60];
+  const ruler = document.createElement("canvas").getContext("2d")!;
+  let fontsReady = $state(false);
+  void document.fonts.load('420 100px "Sofia Sans Extra Condensed Variable"', "аa1").then(() => (fontsReady = true));
+  const size = $derived.by(() => {
+    void fontsReady;
+    ruler.font = '420 100px "Sofia Sans Extra Condensed Variable"';
+    const width = ruler.measureText(entry?.title ?? "").width;
+    return Math.round(Math.min(BIGGEST, Math.max(SMALLEST, (TITLE_WIDTH / width) * 98)));
+  });
+
+  const STAGE_NAMES: Record<Stage, string> = {
+    resolvingVersion: "Готовим список файлов",
+    coreFiles: "Файлы игры",
+    assets: "Звуки и ресурсы",
+    natives: "Системные библиотеки",
+    javaRuntime: "Java для этой версии",
+    done: "Запускаем",
+  };
+
+  function details(entry: Entry): string {
+    const parts = [entry.build ? `Сборка на ${entry.versionId}` : entry.kind ? KIND_NAMES[entry.kind] : "Версия"];
+    const played = lastPlayedText(app.settings.lastPlayed[entry.target]);
+    parts.push(!entry.installed ? "скачается при первом запуске" : (played ?? "ещё не запускали"));
+    return parts.join(", ");
+  }
+
+  function jobText(job: Job): string {
+    if (job.cancelling) return "Останавливаем загрузку";
+    if (job.kind === "play" && entry?.installed && !job.totalBytes) return "Запускаем";
+    let text = job.kind === "repair" ? `Проверяем: ${STAGE_NAMES[job.stage].toLowerCase()}` : STAGE_NAMES[job.stage];
+    if (job.totalBytes) text += `, ${megabytes(Math.min(job.doneBytes, job.totalBytes))} из ${megabytes(job.totalBytes)}`;
+    if (job.totalBytes && job.speed > 50_000) text += `, ${megabytes(job.speed)}/с`;
+    return text;
+  }
+
+  function play() {
+    if (!entry) return;
+    if (!online && !nickOk) {
+      nickTouched = true;
+      nickInput?.focus();
+      return;
+    }
+    void app.play(entry);
+  }
+
+  // Линии фона приходят точно к середине кнопки «Играть».
+  $effect(() => {
+    if (!button) return;
+    const place = () => {
+      const box = button!.getBoundingClientRect();
+      if (box.width) app.scene?.place(box.left + 372, box.top + box.height / 2);
+    };
+    const observer = new ResizeObserver(place);
+    observer.observe(button);
+    observer.observe(document.body);
+    place();
+    return () => observer.disconnect();
+  });
+</script>
+
+{#if entry}
+  <section>
+    <div class="top">
+      <h1 style:font-size="{size}px" title={entry.title}>{entry.title}</h1>
+      <p class="muted">{details(entry)}</p>
+    </div>
+
+    <div class="player">
+      {#if online}
+        <span>Играть как <strong>{app.account?.name}</strong></span>
+      {:else}
+        <label for="nick">Играть как</label>
+        <input
+          id="nick" bind:this={nickInput} bind:value={app.settings.nick} placeholder="ваш ник" maxlength="16"
+          autocomplete="off" spellcheck="false" aria-invalid={nickTouched && !nickOk}
+          oninput={() => app.save()} onblur={() => (nickTouched = app.settings.nick !== "")}
+          onkeydown={(e) => e.key === "Enter" && !job && !running && play()}
+        />
+        {#if nickTouched && !nickOk}<p class="danger small">От 3 до 16 знаков: латинские буквы, цифры и _</p>{/if}
+      {/if}
+    </div>
+
+    {#if running}
+      <PlayButton bind:element={button} label="В игре" disabled onclick={() => {}} />
+    {:else if job}
+      <PlayButton bind:element={button} label={jobText(job) === "Запускаем" ? "Запуск" : `${Math.floor(app.progress(job) * 100)}%`} disabled onclick={() => {}} />
+    {:else}
+      <PlayButton bind:element={button} label="Играть" onclick={play} />
+    {/if}
+
+    <div class="below" aria-live="polite">
+      {#if job}
+        <p class="status">{jobText(job)}</p>
+        <div class="actions"><button class="link" disabled={job.cancelling} onclick={() => app.cancel(entry.target)}>Отменить</button></div>
+      {:else}
+        <div class="actions">
+          <!-- Не на месте «Играть»: случайный второй щелчок не должен закрывать игру -->
+          {#if running}<button class="link" onclick={() => app.stop(entry.target)}>Закрыть игру</button>{/if}
+          {#if app.logs[entry.target]?.length}<button class="link" onclick={() => (dialog = "log")}>Журнал</button>{/if}
+          <button class="link" onclick={() => app.openFolder(entry.target)}>Открыть папку</button>
+          {#if entry.build}<button class="link" onclick={() => (dialog = "edit")}>Изменить</button>{/if}
+          {#if entry.installed && !running}<button class="link" onclick={() => app.repair(entry)}>Починить</button>{/if}
+          {#if (entry.installed || entry.build) && !running}<button class="link" onclick={() => (dialog = "remove")}>Удалить</button>{/if}
+        </div>
+        <!-- Под действиями, а не над ними: иначе строка сдвигалась бы при переходе к упавшей версии -->
+        {#if crashed}<p class="crash danger">Игра закрылась с ошибкой. Причина обычно в конце журнала.</p>{/if}
+      {/if}
+    </div>
+  </section>
+
+  {#if dialog === "edit" && entry.build}<EditBuild build={entry.build} onclose={() => (dialog = null)} />{/if}
+  {#if dialog === "remove"}<Remove {entry} onclose={() => (dialog = null)} />{/if}
+  {#if dialog === "log"}<Log {entry} onclose={() => (dialog = null)} />{/if}
+{:else}
+  <section class="empty">
+    <h1>Нет списка версий</h1>
+    {#if app.manifestFailed}
+      <p>Чтобы скачать первую версию, нужен интернет.</p>
+      <button class="btn solid" onclick={() => app.refreshManifest()}>Попробовать снова</button>
+    {:else}
+      <p class="muted">Загружаем его с сервера Mojang.</p>
+    {/if}
+  </section>
+{/if}
+
+<style>
+  /* Кнопка «Играть» стоит на одном месте при любом названии и состоянии: её положение зависит только от высоты окна.
+     Название прижато к ней снизу и растёт вверх, у строки ника и блока под кнопкой высота постоянная. */
+  section { height: 100%; padding: 0 var(--pad); display: flex; flex-direction: column; }
+  .top { flex: 1; min-height: 0; width: 376px; display: flex; flex-direction: column; justify-content: flex-end; }
+  h1 { overflow-wrap: anywhere; margin: 0 0 18px -3px; line-height: 0.88; font-weight: 420; }
+  .player { position: relative; display: flex; align-items: baseline; gap: 8px; height: 28px; margin: 30px 0 22px; }
+  .player input {
+    width: 190px; padding: 2px 0; background: none; border: 0; border-bottom: 1px solid var(--muted);
+    font-weight: 600; outline: none;
+  }
+  .player input:hover, .player input:focus { border-color: var(--accent); box-shadow: 0 1px var(--accent); }
+  .player input::placeholder { font-weight: 400; color: var(--muted); }
+  .player input[aria-invalid="true"] { border-color: var(--danger); }
+  .player p { position: absolute; left: 0; top: 100%; }
+  .below { flex: none; height: 33%; padding-top: 22px; }
+  .status { margin-bottom: 10px; font-variant-numeric: tabular-nums; }
+  .actions { display: flex; gap: 24px; }
+  .crash { margin-top: 12px; }
+  .empty { gap: 16px; align-items: flex-start; justify-content: center; }
+</style>

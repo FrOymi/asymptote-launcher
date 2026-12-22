@@ -1,0 +1,505 @@
+// Космос и асимптота: фон окна, заставка и индикатор загрузки — одна сцена на canvas.
+//
+// Две ветви гиперболы y = ±(gap/2 + K/(x − x0)). Одна падает сверху, другая поднимается снизу, обе поворачивают
+// вправо, к далёкой звезде, и сближаются, но не касаются. Ощущение бесконечного сближения дают сетка, которая
+// увеличивается из точки схода (каждое удвоение незаметно начинается заново), и звёзды, летящие навстречу.
+//
+// Внизу — мир: холмы и лес. Звезда над ними в офлайне едва тлеет, в онлайне восходит как солнце.
+//
+// Слои от дальнего к ближнему: небо, туманность, звезда и холмы (рисуются один раз в кэш) → звёзды → сетка → линии.
+// В покое сцена дрейфует с пониженной частотой кадров, а во время игры и в неактивном окне замирает совсем.
+
+import { mix, rotate } from "./color";
+import { onLight } from "./light";
+import type { Tokens } from "./themes";
+
+const GRID_STEP = 56;
+const GRID_HOME = 0.022;
+const GRID_INTRO = 0.15;
+const INTRO_MS = 1900;
+const MORPH_SPEED = 6;
+/** Дрейф звёзд в покое и частота кадров для него. */
+const DRIFT = 0.012;
+const DRIFT_FPS = 12;
+const STARS = 170;
+/** Размер картинки, в которой считается туманность; на экране она плавно растягивается. */
+const [GAS_W, GAS_H] = [320, 200];
+
+/** Гряды холмов от дальней к ближней: высота над нижним краем, размах, частота (в долях высоты и ширины окна). */
+const RIDGES = [
+  { base: 0.25, swing: 0.085, waves: 2.1, seed: 3 },
+  { base: 0.165, swing: 0.06, waves: 3.1, seed: 17 },
+  { base: 0.085, swing: 0.045, waves: 4.3, seed: 29 },
+];
+
+interface View {
+  /** Вертикаль, вдоль которой линии прилетают. */
+  x0: number;
+  /** Горизонталь, к которой они сближаются. */
+  axis: number;
+  /** Плавность поворота. */
+  bend: number;
+  /** Расстояние между линиями далеко справа. */
+  gap: number;
+  /** Видимость линий: на экранах со списками они убраны, а небо притушено. */
+  lines: number;
+}
+
+interface Star {
+  angle: number;
+  /** Начальное удаление от точки схода, 0..1. */
+  start: number;
+  /** Близость: ближние крупнее и летят быстрее. */
+  near: number;
+  accent: boolean;
+}
+
+/** Повторяемая «случайность»: небо одинаковое при каждом запуске. */
+function random(seed: number) {
+  return () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 2 ** 32;
+  };
+}
+
+/** Облака газа: сумма нескольких слоёв плавного шума. Возвращает прозрачность каждой точки. */
+function makeClouds(width: number, height: number, seed: number): Uint8ClampedArray {
+  const next = random(seed);
+  const size = 64;
+  const lattice = Float32Array.from({ length: size * size }, next);
+  const at = (x: number, y: number) => lattice[(y & (size - 1)) * size + (x & (size - 1))];
+  const noise = (x: number, y: number) => {
+    const [ix, iy] = [Math.floor(x), Math.floor(y)];
+    const [fx, fy] = [x - ix, y - iy].map((t) => t * t * (3 - 2 * t));
+    const top = at(ix, iy) * (1 - fx) + at(ix + 1, iy) * fx;
+    const bottom = at(ix, iy + 1) * (1 - fx) + at(ix + 1, iy + 1) * fx;
+    return top * (1 - fy) + bottom * fy;
+  };
+  const cloud = (x: number, y: number) => {
+    let [sum, weight] = [0, 0.5];
+    for (let octave = 0; octave < 5; octave++, x = x * 2.03 + 7, y = y * 2.03 + 3, weight /= 2) sum += noise(x, y) * weight;
+    return sum;
+  };
+  const alpha = new Uint8ClampedArray(width * height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const [u, v] = [(x / width) * 4.2, (y / height) * 2.6];
+      // Облако искажено другим облаком: получаются волокна, а не пятна.
+      const warp = cloud(u + 11, v + 5) * 2.4;
+      const density = Math.max(0, cloud(u + warp, v + warp * 0.6) - 0.4) / 0.4;
+      alpha[y * width + x] = 255 * density ** 1.5;
+    }
+  }
+  return alpha;
+}
+
+export class Scene {
+  private ctx: CanvasRenderingContext2D;
+  private sky = document.createElement("canvas");
+  private skyKey = "";
+  private clouds: HTMLCanvasElement[] = [];
+  private stars: Star[];
+  private width = 0;
+  private height = 0;
+  private view: View = { x0: 0, axis: 0, bend: 1, gap: 90, lines: 1 };
+  private target: View = { ...this.view };
+  /** Пройденный путь: один шаг — одно удвоение масштаба. */
+  private travel = 0;
+  private speed = 0;
+  private targetSpeed = 0;
+  private boost = 0;
+  private paused = false;
+  /** Смещение от курсора: ближние звёзды сдвигаются сильнее, появляется глубина. */
+  private look = { x: 0, y: 0, toX: 0, toY: 0 };
+  private intro: { start: number; done: () => void } | null = null;
+  private gridAlpha = GRID_HOME;
+  private introBend = 1;
+  private frame = 0;
+  private timer = 0;
+  private last = 0;
+  private colors: Tokens | null = null;
+  private level = 0;
+  private cleanup: (() => void)[] = [];
+  private still = matchMedia("(prefers-reduced-motion: reduce)");
+
+  constructor(private canvas: HTMLCanvasElement) {
+    this.ctx = canvas.getContext("2d")!;
+    const next = random(26);
+    this.stars = Array.from({ length: STARS }, () => ({
+      angle: next() * Math.PI * 2, start: next(), near: 0.25 + 0.75 * next() ** 3, accent: next() > 0.8,
+    }));
+    for (const seed of [7, 41]) {
+      const layer = document.createElement("canvas");
+      [layer.width, layer.height] = [GAS_W, GAS_H];
+      const context = layer.getContext("2d")!;
+      const image = context.createImageData(GAS_W, GAS_H);
+      makeClouds(GAS_W, GAS_H, seed).forEach((a, i) => (image.data[i * 4 + 3] = a));
+      context.putImageData(image, 0, 0);
+      this.clouds.push(layer);
+    }
+
+    const observer = new ResizeObserver(() => this.resize());
+    observer.observe(canvas);
+    this.resize();
+
+    const wake = () => this.wake();
+    const move = (e: PointerEvent) => {
+      if (this.still.matches || this.paused) return;
+      this.look.toX = e.clientX / this.width - 0.5;
+      this.look.toY = e.clientY / this.height - 0.5;
+      this.wake();
+    };
+    window.addEventListener("focus", wake);
+    window.addEventListener("pointermove", move);
+    this.cleanup.push(
+      () => observer.disconnect(),
+      () => window.removeEventListener("focus", wake),
+      () => window.removeEventListener("pointermove", move),
+      onLight((tokens, level) => {
+        this.colors = tokens;
+        this.level = level;
+        this.wake();
+      }),
+    );
+  }
+
+  destroy() {
+    cancelAnimationFrame(this.frame);
+    clearTimeout(this.timer);
+    this.cleanup.forEach((f) => f());
+  }
+
+  /** Заставка: линии влетают, поворачивают и мчатся к звезде. Промис завершается, когда пора показать интерфейс. */
+  playIntro(): Promise<void> {
+    if (this.still.matches) return Promise.resolve();
+    const { width: w, height: h } = this;
+    this.introBend = h * 34;
+    this.view = { x0: w * 0.3, axis: h / 2, bend: this.introBend, gap: 150, lines: 1 };
+    this.target = { ...this.view };
+    return new Promise((resolve) => {
+      this.intro = { start: performance.now(), done: resolve };
+      this.wake();
+    });
+  }
+
+  skipIntro() {
+    this.intro?.done();
+    this.intro = null;
+  }
+
+  /** Куда линии должны прийти на главном экране (координаты окна). */
+  place(x0: number, axis: number) {
+    const first = this.view.x0 === 0;
+    Object.assign(this.target, { x0, axis, bend: 9500 });
+    if (first && !this.intro) Object.assign(this.view, this.target);
+    this.wake();
+  }
+
+  /** `progress`: null — покой, 0..1 — идёт загрузка (линии сближаются вместе с ней). */
+  setProgress(progress: number | null) {
+    this.target.gap = progress === null ? 96 : 96 - 84 * progress;
+    this.targetSpeed = progress === null || this.still.matches ? 0 : 0.5;
+    this.wake();
+  }
+
+  /** Короткий рывок к звезде: игра запускается. */
+  rush() {
+    if (this.still.matches) return;
+    this.boost = 3.2;
+    this.wake();
+  }
+
+  setLinesVisible(visible: boolean) {
+    this.target.lines = visible ? 1 : 0;
+    this.wake();
+  }
+
+  setPaused(paused: boolean) {
+    this.paused = paused;
+    this.wake();
+  }
+
+  private resize() {
+    const ratio = window.devicePixelRatio || 1;
+    this.width = this.canvas.clientWidth;
+    this.height = this.canvas.clientHeight;
+    this.canvas.width = Math.round(this.width * ratio);
+    this.canvas.height = Math.round(this.height * ratio);
+    this.ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    this.wake();
+  }
+
+  private wake() {
+    if (this.frame) return;
+    clearTimeout(this.timer);
+    this.timer = 0;
+    this.frame = requestAnimationFrame(this.tick);
+  }
+
+  private tick = (now: number) => {
+    this.frame = 0;
+    const dt = Math.min(0.05, Math.max(0, (now - this.last) / 1000));
+    this.last = now;
+
+    let moving = false;
+    const ease = this.still.matches ? 1 : 1 - Math.exp(-MORPH_SPEED * dt);
+    if (!this.intro) {
+      for (const key of Object.keys(this.view) as (keyof View)[]) {
+        const rest = this.target[key] - this.view[key];
+        if (Math.abs(rest) < (key === "lines" ? 0.004 : 0.2)) this.view[key] = this.target[key];
+        else {
+          this.view[key] += rest * ease;
+          moving = true;
+        }
+      }
+      if (this.gridAlpha > GRID_HOME) {
+        this.gridAlpha = Math.max(GRID_HOME, this.gridAlpha - 0.16 * dt);
+        moving = true;
+      }
+    }
+    const { look } = this;
+    const [dx, dy] = [look.toX - look.x, look.toY - look.y];
+    if (Math.abs(dx) + Math.abs(dy) > 0.002) {
+      look.x += dx * ease * 0.6;
+      look.y += dy * ease * 0.6;
+      moving = true;
+    }
+    this.speed += (this.targetSpeed - this.speed) * (1 - Math.exp(-3 * dt));
+    this.boost *= Math.exp(-2.2 * dt);
+    if (this.boost < 0.02) this.boost = 0;
+    if (this.targetSpeed === 0 && this.speed < 0.01) this.speed = 0;
+
+    let head = Infinity;
+    if (this.intro) {
+      const t = Math.min(1, Math.max(0, (now - this.intro.start) / INTRO_MS));
+      // Первая половина: линии летят навстречу и поворачивают. Вторая: сближаются, сетка разгоняется.
+      const fly = Math.min(1, t / 0.5);
+      const nearest = this.introBend / (this.height * 0.62);
+      head = nearest * (this.width / nearest) ** (fly * fly * (3 - 2 * fly));
+      const close = Math.max(0, (t - 0.25) / 0.75);
+      this.view.gap = 9 + 141 * Math.exp(-4 * close);
+      this.view.bend = this.introBend * Math.exp(-2.2 * close);
+      this.boost = 0.4 + 3.4 * close;
+      this.gridAlpha = GRID_INTRO;
+      if (t >= 1) this.skipIntro();
+      moving = true;
+    }
+
+    const active = moving || this.speed > 0 || this.boost > 0;
+    const drifting = !this.still.matches && !this.paused && document.hasFocus() && !document.hidden;
+    this.travel += (this.speed + this.boost + (drifting ? DRIFT : 0)) * dt;
+
+    this.draw(head);
+    if (active) this.wake();
+    else if (drifting) this.timer = window.setTimeout(() => this.wake(), 1000 / DRIFT_FPS);
+  };
+
+  /** Точка схода, она же звезда: справа, на оси линий. */
+  private get focus() {
+    return { x: this.width * 0.9 - this.look.x * 6, y: (this.view.axis || this.height / 2) - this.look.y * 6 };
+  }
+
+  private draw(head: number) {
+    const { ctx, width: w, height: h, view, colors } = this;
+    if (!colors || !w) return;
+    ctx.globalAlpha = 1;
+    this.drawSky(colors);
+    ctx.drawImage(this.sky, 0, 0, w, h);
+    this.drawStars(colors);
+    this.drawGrid(colors);
+    if (view.lines < 1) {
+      ctx.globalAlpha = 0.72 * (1 - view.lines);
+      ctx.fillStyle = colors.bg;
+      ctx.fillRect(0, 0, w, h);
+    }
+    if (view.lines > 0.01) {
+      this.drawBranch(colors.accent, -1, head);
+      this.drawBranch(colors.ink, 1, head);
+    }
+  }
+
+  /** Небо меняется только вместе с цветами, размером окна или точкой схода, поэтому хранится готовым. */
+  private drawSky(colors: Tokens) {
+    const { width: w, height: h, level } = this;
+    const [fx, fy] = [w * 0.9, this.view.axis || h / 2];
+    const key = [w, h, Math.round(fy), level.toFixed(3), colors.bg, colors.accent, colors.ink].join();
+    if (key === this.skyKey) return;
+    this.skyKey = key;
+    const ratio = window.devicePixelRatio || 1;
+    this.sky.width = Math.round(w * ratio);
+    this.sky.height = Math.round(h * ratio);
+    const ctx = this.sky.getContext("2d")!;
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.fillStyle = colors.bg;
+    ctx.fillRect(0, 0, w, h);
+
+    const glow = (x: number, y: number, radius: number, color: string, stops: [number, number][]) => {
+      const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius);
+      for (const [at, alpha] of stops) gradient.addColorStop(at, color + Math.round(alpha * 255).toString(16).padStart(2, "0"));
+      ctx.fillStyle = gradient;
+      ctx.fillRect(0, 0, w, h);
+    };
+
+    // Туманность: два слоя газа. Гуще у звезды, слева под текстом почти прозрачна.
+    const deep = rotate(colors.accent, -42, 0.5, 1.1); // соседний оттенок: одноцветный газ выглядел бы плоским
+    [deep, colors.accent].forEach((color, i) => {
+      const layer = document.createElement("canvas");
+      [layer.width, layer.height] = [GAS_W, GAS_H];
+      const gas = layer.getContext("2d")!;
+      gas.drawImage(this.clouds[i], 0, 0);
+      gas.globalCompositeOperation = "source-in";
+      const [cx, cy] = [(fx / w) * GAS_W, (fy / h) * GAS_H];
+      const fade = gas.createRadialGradient(cx, cy, 0, cx, cy, GAS_W * 0.75);
+      fade.addColorStop(0, color);
+      fade.addColorStop(0.5, color + "60");
+      fade.addColorStop(1, color + "08");
+      gas.fillStyle = fade;
+      gas.fillRect(0, 0, GAS_W, GAS_H);
+      ctx.globalAlpha = (0.2 + 0.28 * level) * (i ? 0.55 : 1);
+      ctx.drawImage(layer, 0, 0, w, h);
+    });
+    ctx.globalAlpha = 1;
+
+    // Звезда: мягкий свет на всё небо и маленькое яркое ядро.
+    glow(fx, fy, w * (0.14 + 0.5 * level), colors.accent, [[0, 0.16 + 0.32 * level], [0.35, 0.05 + 0.11 * level], [1, 0]]);
+    const white = mix(colors.accent, colors.ink, 0.75);
+    glow(fx, fy, 34 + 80 * level, white, [[0, 0.25 + 0.35 * level], [0.2, 0.08 + 0.2 * level], [1, 0]]);
+    glow(fx, fy, 6 + 15 * level, white, [[0, 1], [0.6, 0.85], [1, 0]]);
+
+    // Заря над горизонтом
+    const dawn = ctx.createLinearGradient(0, h * 0.4, 0, h * 0.86);
+    dawn.addColorStop(0, colors.accent + "00");
+    dawn.addColorStop(1, colors.accent + Math.round(28 + 62 * level).toString(16));
+    ctx.fillStyle = dawn;
+    ctx.fillRect(0, 0, w, h);
+
+    this.drawHills(ctx, colors, fx);
+  }
+
+  /** Высота гряды `index` в точке x (координата y). Сумма трёх волн выглядит как холмы, а не как синусоида. */
+  private ridge(index: number, x: number): number {
+    const { base, swing, waves, seed } = RIDGES[index];
+    const t = (x / this.width) * waves * Math.PI + seed;
+    const wave = Math.sin(t) * 0.55 + Math.sin(t * 2.3 + seed) * 0.28 + Math.sin(t * 5.1 + seed * 2) * 0.1;
+    return this.height * (1 - base - swing * wave);
+  }
+
+  private drawHills(ctx: CanvasRenderingContext2D, colors: Tokens, sunX: number) {
+    const { width: w, height: h, level } = this;
+    const shadow = mix(colors.bg, "#000000", 0.45);
+    const next = random(5);
+    RIDGES.forEach((_, i) => {
+      // Дальние гряды растворены в дымке цвета зари, ближняя почти чёрная
+      const haze = [0.3, 0.14, 0.03][i] * (0.75 + 0.45 * level);
+      const path = new Path2D();
+      path.moveTo(0, h);
+      for (let x = 0; x <= w + 4; x += 4) path.lineTo(x, this.ridge(i, x));
+      path.lineTo(w, h);
+      // Лес: ели стоят группами, на ближних грядах крупнее
+      if (i > 0) {
+        const tall = h * [0, 0.034, 0.062][i];
+        for (let x = 0; x < w; x += tall * 0.3) {
+          const grove = Math.sin(x * 0.011 + i * 4) + Math.sin(x * 0.027 + i);
+          const height = tall * (0.55 + 0.6 * next());
+          if (grove + next() * 0.7 < 0.75) continue;
+          const y = this.ridge(i, x) + 3;
+          const half = height * 0.2;
+          path.moveTo(x, y - height);
+          for (const [side, down] of [[0.45, 0.4], [0.25, 0.4], [0.75, 0.7], [0.45, 0.7], [1, 1]]) path.lineTo(x + half * side, y - height * (1 - down));
+          for (const [side, down] of [[1, 1], [0.45, 0.7], [0.75, 0.7], [0.25, 0.4], [0.45, 0.4]]) path.lineTo(x - half * side, y - height * (1 - down));
+          path.closePath();
+        }
+      }
+      const top = h * (1 - RIDGES[i].base - RIDGES[i].swing);
+      const fill = ctx.createLinearGradient(0, top, 0, h);
+      fill.addColorStop(0, mix(shadow, colors.accent, haze));
+      fill.addColorStop(1, mix(shadow, colors.accent, haze * 0.35));
+      ctx.fillStyle = fill;
+      ctx.fill(path);
+      // Свет звезды скользит по склонам рядом с ней
+      const light = ctx.createRadialGradient(sunX, top, 0, sunX, top, w * 0.45);
+      light.addColorStop(0, colors.accent + Math.round((0.1 + 0.22 * level) * (1 - i * 0.3) * 255).toString(16).padStart(2, "0"));
+      light.addColorStop(1, colors.accent + "00");
+      ctx.fillStyle = light;
+      ctx.fill(path);
+    });
+  }
+
+  private drawStars(colors: Tokens) {
+    const { ctx, width: w, height: h, look } = this;
+    const { x: fx, y: fy } = this.focus;
+    const reach = Math.hypot(w, h) * 1.05;
+    const rush = this.speed + this.boost;
+    for (const star of this.stars) {
+      const at = (star.start + this.travel * 0.22 * star.near) % 1;
+      const r = at ** 1.4 * reach;
+      const [cos, sin] = [Math.cos(star.angle), Math.sin(star.angle)];
+      const x = fx + cos * r - look.x * 26 * star.near;
+      const y = fy + sin * r - look.y * 26 * star.near;
+      if (x < 0 || y < 0 || x > w || y > this.ridge(0, x)) continue; // за холмами звёзд не видно
+      const size = 0.5 + 1.1 * star.near;
+      // Появляются из глубины постепенно и гаснут у края
+      ctx.globalAlpha = Math.min(1, at * 6, (1 - at) * 8) * (0.25 + 0.65 * star.near);
+      ctx.fillStyle = ctx.strokeStyle = star.accent ? colors.accent : colors.ink;
+      if (rush > 0.15) {
+        const tail = Math.min(r, rush * star.near * (10 + r * 0.11));
+        ctx.lineWidth = Math.min(2, size);
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x - cos * tail, y - sin * tail);
+        ctx.stroke();
+      } else {
+        ctx.beginPath();
+        ctx.arc(x, y, size * 0.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  private drawGrid(colors: Tokens) {
+    const { ctx, width: w, height: h } = this;
+    const { x: fx, y: fy } = this.focus;
+    const zoom = this.travel % 1;
+    const step = GRID_STEP * 2 ** zoom;
+    ctx.strokeStyle = colors.ink;
+    ctx.lineWidth = 1;
+    // Нечётные линии проявляются, пока сетка растёт; к моменту удвоения они неотличимы от чётных.
+    for (const odd of [0, 1]) {
+      ctx.globalAlpha = this.gridAlpha * (odd ? zoom : 1);
+      if (ctx.globalAlpha < 0.002) continue;
+      ctx.beginPath();
+      const along = (focus: number, size: number, line: (at: number) => void) => {
+        let n = Math.ceil(-focus / step);
+        if (Math.abs(n % 2) !== odd) n++;
+        for (; focus + n * step < size; n += 2) line(focus + n * step);
+      };
+      along(fx, w, (x) => (ctx.moveTo(x, 0), ctx.lineTo(x, h)));
+      along(fy, h, (y) => (ctx.moveTo(0, y), ctx.lineTo(w, y)));
+      ctx.stroke();
+    }
+  }
+
+  private drawBranch(color: string, side: 1 | -1, head: number) {
+    const { ctx, width: w, height: h, view } = this;
+    const end = Math.min(head, w - view.x0 + 20);
+    const start = view.bend / (Math.max(view.axis, h - view.axis) + 40);
+    if (end <= start) return;
+    const path = new Path2D();
+    // Шаг растёт вместе с x: у вертикального участка точки нужны чаще.
+    for (let u = start; ; u = Math.min(end, u * 1.06)) {
+      path.lineTo(view.x0 + u, view.axis + side * (view.gap / 2 + view.bend / u));
+      if (u >= end) break;
+    }
+    // Издалека линия едва видна, у звезды светится.
+    const fade = ctx.createLinearGradient(view.x0, 0, view.x0 + (w - view.x0) * 0.8, 0);
+    fade.addColorStop(0, color + "55");
+    fade.addColorStop(1, color);
+    ctx.strokeStyle = fade;
+    ctx.lineJoin = "round";
+    for (const [lineWidth, alpha] of [[6, 0.1], [2, 1]]) {
+      ctx.lineWidth = lineWidth;
+      ctx.globalAlpha = alpha * view.lines;
+      ctx.stroke(path);
+    }
+  }
+}
