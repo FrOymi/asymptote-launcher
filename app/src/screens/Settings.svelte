@@ -104,7 +104,7 @@
       <Check bind:checked={app.settings.introAnimation} onchange={save}>Показывать заставку при запуске</Check>
       <Check bind:checked={app.settings.liveBackground} onchange={save}>
         Движение звёзд на фоне
-        <span class="note">Выключите, если лаунчер тормозит. Во время игры фон замирает сам.</span>
+        <span class="note">Выключите, если лаунчер тормозит. Во время игры звёзды замирают сами, только по линиям тихо течёт свет.</span>
       </Check>
     </div>
   </div>

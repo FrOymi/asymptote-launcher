@@ -12,7 +12,8 @@
 // Всё, что движется, разгоняется и тормозит плавно (`Spring`): без рывка в начале и без резкой остановки.
 //
 // Слои от дальнего к ближнему: небо, туманность, звезда и холмы (рисуются один раз в кэш) → звёзды → сетка → линии.
-// В покое сцена дрейфует с пониженной частотой кадров, а во время игры и в неактивном окне замирает совсем.
+// В покое сцена дрейфует с пониженной частотой кадров, а в неактивном окне замирает. Во время игры остаётся только тихий
+// свет на линиях.
 // Если компьютер не успевает, сцена сама переходит в лёгкий режим (см. `watchSpeed`).
 
 import { mix, rotate } from "./color";
@@ -31,6 +32,8 @@ const CALM = { shape: 1.9, speed: 2.4, rush: 1.9, stream: 2.6 };
 const STILL = { x0: 0.2, axis: 0.2, bend: 5, gap: 0.05, lines: 0.004 };
 /** Начальный толчок при запуске игры. Скорость сама нарастает примерно за полсекунды и так же плавно спадает. */
 const RUSH = 9;
+/** Тихий поток, пока идёт игра: яркость, скорость (точек в секунду) и частота кадров. Видеокарта нужна игре. */
+const LINK = { light: 0.65, speed: 110, fps: 30 };
 /** Дрейф звёзд в покое и частота кадров для него. */
 const DRIFT = 0.012;
 const DRIFT_FPS = 12;
@@ -187,6 +190,11 @@ export class Scene {
   /** Видимость света на линиях и пройденный им путь. */
   private stream = new Spring();
   private flow = 0;
+  /** Связь с игрой: 1 — игра идёт, по линиям тихо течёт свет. */
+  private link = new Spring();
+  private linked = false;
+  /** Место линий ещё неизвестно: показываем чистый фон, чтобы звезда потом не прыгала. */
+  private waiting = true;
   /** Скорости, с которыми меняется `view`. */
   private motion: Record<keyof View, number> = { x0: 0, axis: 0, bend: 0, gap: 0, lines: 0 };
   private paused = false;
@@ -199,6 +207,8 @@ export class Scene {
   private intro: { start: number; done: () => void } | null = null;
   private gridAlpha = GRID_HOME;
   private introBend = 1;
+  /** В начале заставки небо проступает из темноты: 1 — ещё не видно. */
+  private dusk = 0;
   private frame = 0;
   private timer = 0;
   private last = 0;
@@ -256,13 +266,21 @@ export class Scene {
     this.cleanup.forEach((f) => f());
   }
 
-  /** Заставка: линии влетают, поворачивают и мчатся к звезде. Промис завершается, когда пора показать интерфейс. */
+  /** Начать рисовать. Главный экран к этому времени уже сказал через `place`, где стоять линиям; если версий
+   *  ещё нет и говорить некому, ставим их туда же, где они окажутся с кнопкой «Играть» (размеры из base.css и Home). */
+  begin() {
+    if (!this.target.x0) this.place(684, 2 + (this.height - 40) * 0.67);
+    this.waiting = false;
+    this.wake();
+  }
+
+  /** Заставка: линии влетают, поворачивают и одним движением ложатся туда, где останутся на главном экране.
+   *  Звезда с самого начала на своём месте. Промис завершается, когда пора показать интерфейс. */
   playIntro(): Promise<void> {
+    this.begin();
     if (this.still.matches) return Promise.resolve();
-    const { width: w, height: h } = this;
-    this.introBend = h * 34;
-    this.view = { x0: w * 0.3, axis: h / 2, bend: this.introBend, gap: 150, lines: 1 };
-    this.target = { ...this.view };
+    this.introBend = this.height * 34;
+    Object.assign(this.view, { x0: this.width * 0.3, axis: this.target.axis, bend: this.introBend, gap: 150, lines: 1 });
     return new Promise((resolve) => {
       this.intro = { start: performance.now(), done: resolve };
       this.wake();
@@ -270,6 +288,7 @@ export class Scene {
   }
 
   skipIntro() {
+    this.dusk = 0;
     this.intro?.done();
     this.intro = null;
   }
@@ -302,6 +321,12 @@ export class Scene {
   rush() {
     if (this.still.matches) return;
     this.boost.velocity += RUSH;
+    this.wake();
+  }
+
+  /** Игра на экране: по линиям тихо течёт свет, без полёта и сближения. */
+  setLinked(linked: boolean) {
+    this.linked = linked;
     this.wake();
   }
 
@@ -395,24 +420,38 @@ export class Scene {
     let head = Infinity;
     if (this.intro) {
       const t = Math.min(1, Math.max(0, (now - this.intro.start) / INTRO_MS));
-      // Первая половина: линии летят навстречу и поворачивают. Вторая: сближаются, сетка разгоняется.
+      // В первой половине линии прочерчиваются до края окна.
       const fly = Math.min(1, t / 0.5);
       const nearest = this.introBend / (this.height * 0.62);
       head = nearest * (this.width / nearest) ** (fly * fly * (3 - 2 * fly));
-      const close = Math.max(0, (t - 0.25) / 0.75);
-      const [gap, bend] = [9 + 141 * settle(6.5 * close), this.introBend * settle(3.6 * close)];
-      // Скорость запоминаем: после заставки линии продолжат то же движение, а не остановятся рывком.
-      if (dt > 0) Object.assign(this.motion, { gap: (gap - this.view.gap) / dt, bend: (bend - this.view.bend) / dt });
-      Object.assign(this.view, { gap, bend });
-      this.boost.jump(0.4 + 3.4 * close);
+      const rest = settle(7.5 * Math.max(0, (t - 0.12) / 0.88));
+      const { target, view, motion } = this;
+      const next = {
+        x0: target.x0 + (this.width * 0.3 - target.x0) * rest,
+        bend: target.bend + (this.introBend - target.bend) * rest,
+        gap: target.gap + (150 - target.gap) * rest,
+      };
+      // Полёт разгоняется и к концу заставки уже тормозит.
+      const boost = 3 * Math.sin(Math.PI * (0.08 + 0.72 * t));
+      // Скорости запоминаем: после заставки то же движение продолжат пружины.
+      if (dt > 0) {
+        for (const key of ["x0", "bend", "gap"] as const) motion[key] = (next[key] - view[key]) / dt;
+        this.boost.velocity = (boost - this.boost.at) / dt;
+      }
+      Object.assign(view, next, { axis: target.axis });
+      this.boost.at = boost;
+      this.dusk = 1 - smooth(Math.min(1, t / 0.3));
       this.gridAlpha = GRID_INTRO;
       if (t >= 1) this.skipIntro();
       moving = true;
     }
 
     const rush = this.pace;
-    if (this.stream.step(Math.min(1, rush / 0.3), CALM.stream, dt, 0.004)) moving = true;
-    this.flow = (this.flow + ((FLOW_SPEED * rush) / (rush + 0.6)) * dt) % WAVE;
+    // В лёгком режиме тихого потока нет: слабому компьютеру видеокарта нужна для игры.
+    if (this.link.step(this.linked && !this.lite && !this.still.matches ? 1 : 0, CALM.stream, dt, 0.004)) moving = true;
+    const link = this.link.at;
+    if (this.stream.step(Math.min(1, Math.max(rush / 0.3, LINK.light * link)), CALM.stream, dt, 0.004)) moving = true;
+    this.flow = (this.flow + ((FLOW_SPEED * rush) / (rush + 0.6) + LINK.speed * link) * dt) % WAVE;
 
     const active = moving || rush > 0;
     const drifting = !this.still.matches && !this.paused && document.hasFocus() && !document.hidden;
@@ -421,6 +460,7 @@ export class Scene {
     this.draw(head);
     this.flowing = active;
     if (active) this.wake();
+    else if (link > 0) this.timer = window.setTimeout(() => this.wake(), 1000 / LINK.fps - 8); // кадр ждёт ещё немного сам
     else if (this.skyDraft) this.timer = window.setTimeout(() => this.wake(), SETTLE_MS);
     else if (drifting) this.timer = window.setTimeout(() => this.wake(), 1000 / DRIFT_FPS);
   };
@@ -439,12 +479,22 @@ export class Scene {
     const { ctx, width: w, height: h, view, colors } = this;
     if (!colors || !w) return;
     ctx.globalAlpha = 1;
+    if (this.waiting) {
+      ctx.fillStyle = colors.bg;
+      ctx.fillRect(0, 0, w, h);
+      return;
+    }
     this.drawSky(colors);
     ctx.drawImage(this.sky, 0, 0, w, h);
     this.drawStars(colors);
     this.drawGrid(colors);
     if (view.lines < 1) {
       ctx.globalAlpha = 0.72 * (1 - view.lines);
+      ctx.fillStyle = colors.bg;
+      ctx.fillRect(0, 0, w, h);
+    }
+    if (this.dusk > 0) {
+      ctx.globalAlpha = this.dusk;
       ctx.fillStyle = colors.bg;
       ctx.fillRect(0, 0, w, h);
     }

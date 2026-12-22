@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { fade } from "svelte/transition";
   import { setLight, setTheme } from "./design/light";
   import { Scene } from "./design/scene";
@@ -29,9 +29,13 @@
         await app.start();
       } catch (e) {
         failure = errorText(toError(e));
+        scene.begin();
         return;
       }
+      // Главный экран уже собран, но ещё невидим: по нему сцена узнаёт, где в конце встанут линии.
+      await tick();
       if (app.settings.introAnimation) await scene.playIntro();
+      else scene.begin();
       shown = true;
     })();
     return () => scene.destroy();
@@ -43,7 +47,9 @@
   const starting = $derived(app.screen !== "settings" && !!app.current && app.current.target in app.starting);
   $effect(() => app.scene?.setProgress(starting ? 1 : job ? app.progress(job) : null));
   $effect(() => app.scene?.setLinesVisible(app.screen === "home"));
-  // Пока идёт игра, видеокарта нужна ей: фон замирает.
+  // Пока идёт игра, видеокарта нужна ей: фон замирает, и только по линиям тихо течёт свет.
+  const playing = $derived(app.screen === "home" && !!app.current && app.current.target in app.running && !starting);
+  $effect(() => app.scene?.setLinked(playing && app.settings.liveBackground));
   $effect(() => app.scene?.setPaused(Object.keys(app.running).some((target) => !(target in app.starting)) || app.settings?.liveBackground === false));
 </script>
 
@@ -60,8 +66,8 @@
     <h1>Лаунчер не запустился</h1>
     <p>{failure}</p>
   </div>
-{:else if shown}
-  <div class="window" in:fade={{ duration: 260 }}>
+{:else if app.ready}
+  <div class={["window", { shown }]} inert={!shown}>
     <TitleBar />
     <aside>
       {#if app.screen === "settings"}<SettingsNav />{:else}<Library />{/if}
@@ -71,14 +77,15 @@
       {#if app.screen === "home"}<Home />{:else if app.screen === "add"}<AddVersion />{:else}<Settings />{/if}
     </main>
   </div>
-  {#if app.loginOpen}<Login />{/if}
+  {#if shown && app.loginOpen}<Login />{/if}
   {#if app.toast}
     <div class={["toast", { error: app.toast.error }]} role="status" transition:fade={{ duration: 140 }}>
       <p class="selectable">{app.toast.text}</p>
       <button class="link" onclick={() => (app.toast = null)}>Закрыть</button>
     </div>
   {/if}
-{:else}
+{/if}
+{#if !shown && !failure}
   <!-- Щелчок пропускает заставку -->
   <button class="skip" aria-label="Пропустить заставку" onclick={() => app.scene?.skipIntro()}></button>
 {/if}
@@ -86,9 +93,10 @@
 <style>
   canvas { position: fixed; inset: 0; width: 100%; height: 100%; }
   .window {
-    position: relative; height: 100%;
+    position: relative; height: 100%; opacity: 0; transition: opacity 0.6s ease-out;
     display: grid; grid-template: var(--bar) minmax(0, 1fr) / var(--side) minmax(0, 1fr);
   }
+  .window.shown { opacity: 1; }
   .window > :global(header) { grid-column: 1 / -1; }
   aside { display: flex; flex-direction: column; min-height: 0;
     border-right: 1px solid var(--edge); /* без размытия: на такой площади оно заметно нагружает слабые видеокарты */
