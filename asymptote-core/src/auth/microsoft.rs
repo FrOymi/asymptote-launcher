@@ -1,7 +1,10 @@
-//! Вход через Microsoft (device code flow).
+//! Вход через Microsoft. Два способа:
 //!
-//! Пользователь открывает страницу Microsoft в своём браузере и вводит короткий код: пароль лаунчер не видит.
-//! Дальше цепочка обменов: токен Microsoft → Xbox Live → XSTS → сервисы Minecraft → профиль игрока.
+//! * окно (authorization code + PKCE): приложение показывает страницу Microsoft в отдельном окне и ждёт, пока она
+//!   перейдёт на `REDIRECT_URI`; в этом адресе лежит одноразовый код (`browser_login` → `finish_browser_login`);
+//! * короткий код (device code): пользователь вводит его на странице Microsoft на любом устройстве (`start` → `wait`).
+//!
+//! Дальше у обоих одна цепочка обменов: токен Microsoft → Xbox Live → XSTS → сервисы Minecraft → профиль игрока.
 //!
 //! Нужен id приложения из портала Azure, причём одобренный Mojang (см. `docs/MICROSOFT.md` приложения).
 //! Токены этот модуль никуда не сохраняет: хранение — дело приложения (системное хранилище паролей).
@@ -9,10 +12,13 @@
 use std::fmt;
 use std::time::{Duration, Instant};
 
-use reqwest::{Client, StatusCode};
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
+use reqwest::{Client, StatusCode, Url};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
 use super::Account;
@@ -20,6 +26,47 @@ use crate::download::or_cancelled;
 use crate::error::{AuthFailure, CoreError, Result};
 
 const SCOPE: &str = "XboxLive.signin offline_access";
+
+/// Куда Microsoft возвращает после входа. Стандартный адрес для программ: страница пустая, важен только сам переход.
+/// Должен быть включён в портале Azure (Authentication → Mobile and desktop applications).
+pub const REDIRECT_URI: &str = "https://login.microsoftonline.com/common/oauth2/nativeclient";
+
+/// Начатый вход через окно. Секреты остаются в программе, на страницу уходит только `url`.
+#[derive(Clone)]
+pub struct BrowserLogin {
+    pub url: Url,
+    /// Ключ PKCE: без него перехваченный код бесполезен.
+    verifier: String,
+    /// Метка этого входа: ответ с чужой меткой не принимаем.
+    state: String,
+}
+
+impl BrowserLogin {
+    /// Вернула ли страница пользователя обратно (с кодом или с отказом).
+    pub fn is_finished_by(&self, url: &Url) -> bool {
+        url.as_str().split(['?', '#']).next() == Some(REDIRECT_URI)
+    }
+
+    fn code_from(&self, url: &Url) -> Result<String> {
+        let value = |name: &str| url.query_pairs().find(|(key, _)| key == name).map(|(_, value)| value.into_owned());
+        if !self.is_finished_by(url) || value("state").as_deref() != Some(self.state.as_str()) {
+            return Err(CoreError::Auth(AuthFailure::Other("unexpected answer from the sign-in page".into())));
+        }
+        if let Some(error) = value("error") {
+            return Err(match error.as_str() {
+                "access_denied" => CoreError::Auth(AuthFailure::Declined),
+                _ => OAuthError { error, error_description: value("error_description").unwrap_or_default() }.into_error(),
+            });
+        }
+        value("code").ok_or_else(|| CoreError::Auth(AuthFailure::Other("the sign-in page returned no code".into())))
+    }
+}
+
+fn random_text() -> Result<String> {
+    let mut bytes = [0u8; 32];
+    getrandom::getrandom(&mut bytes).map_err(|err| CoreError::Io(std::io::Error::other(err.to_string())))?;
+    Ok(URL_SAFE_NO_PAD.encode(bytes))
+}
 
 /// Адреса сервисов (в тестах подменяются локальным сервером).
 #[derive(Debug, Clone)]
@@ -123,8 +170,11 @@ struct OAuthError {
 impl OAuthError {
     /// Описание Microsoft многострочное (id запроса, время); полезна только первая строка.
     fn into_error(self) -> CoreError {
-        let details = self.error_description.lines().next().unwrap_or_default();
-        CoreError::Auth(AuthFailure::Other(format!("{}: {details}", self.error)))
+        let details = format!("{}: {}", self.error, self.error_description.lines().next().unwrap_or_default());
+        CoreError::Auth(match self.error.as_str() {
+            "invalid_client" | "unauthorized_client" => AuthFailure::AppMisconfigured(details),
+            _ => AuthFailure::Other(details),
+        })
     }
 }
 
@@ -161,7 +211,45 @@ impl MicrosoftAuth {
         Ok(Self { http, client_id, endpoints })
     }
 
-    /// Шаг 1: получить код для пользователя.
+    /// Вход через окно, шаг 1: адрес страницы.
+    pub fn browser_login(&self) -> Result<BrowserLogin> {
+        let (verifier, state) = (random_text()?, random_text()?);
+        let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(&verifier));
+        let query = [
+            ("client_id", self.client_id.as_str()),
+            ("response_type", "code"),
+            ("response_mode", "query"),
+            ("redirect_uri", REDIRECT_URI),
+            ("scope", SCOPE),
+            ("prompt", "select_account"),
+            ("state", &state),
+            ("code_challenge", &challenge),
+            ("code_challenge_method", "S256"),
+        ];
+        let url = Url::parse_with_params(&format!("{}/authorize", self.endpoints.oauth), query)
+            .map_err(|err| CoreError::Auth(AuthFailure::Other(err.to_string())))?;
+        Ok(BrowserLogin { url, verifier, state })
+    }
+
+    /// Вход через окно, шаг 2: `answer` — адрес, на который Microsoft вернула пользователя.
+    pub async fn finish_browser_login(&self, login: &BrowserLogin, answer: &Url) -> Result<MicrosoftSession> {
+        let code = login.code_from(answer)?;
+        let form = [
+            ("client_id", self.client_id.as_str()),
+            ("grant_type", "authorization_code"),
+            ("code", code.as_str()),
+            ("redirect_uri", REDIRECT_URI),
+            ("code_verifier", login.verifier.as_str()),
+            ("scope", SCOPE),
+        ];
+        let response = self.http.post(format!("{}/token", self.endpoints.oauth)).form(&form).send().await?;
+        match oauth_answer::<OAuthTokens>(response).await? {
+            Ok(tokens) => self.finish(tokens, None).await,
+            Err(err) => Err(err.into_error()),
+        }
+    }
+
+    /// Вход по коду, шаг 1: получить код для пользователя.
     pub async fn start(&self) -> Result<DeviceCode> {
         let url = format!("{}/devicecode", self.endpoints.oauth);
         let form = [("client_id", self.client_id.as_str()), ("scope", SCOPE)];
@@ -172,7 +260,7 @@ impl MicrosoftAuth {
         }
     }
 
-    /// Шаг 2: ждать, пока пользователь подтвердит вход в браузере.
+    /// Вход по коду, шаг 2: ждать, пока пользователь подтвердит вход в браузере.
     pub async fn wait(&self, code: &DeviceCode, cancel: &CancellationToken) -> Result<MicrosoftSession> {
         let deadline = Instant::now() + Duration::from_secs(code.expires_in);
         let mut interval = code.interval;

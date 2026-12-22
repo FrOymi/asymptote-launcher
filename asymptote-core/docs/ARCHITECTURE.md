@@ -39,7 +39,7 @@
 | `runtime.rs` | Скачивание Java от Mojang (`runtimes/<component>/`). |
 | `java.rs` | Поиск Java, уже установленной в системе. |
 | `auth/mod.rs` | `Account` и офлайн-аккаунт. |
-| `auth/microsoft.rs` | Вход через Microsoft: код устройства → Xbox Live → XSTS → Minecraft → профиль. |
+| `auth/microsoft.rs` | Вход через Microsoft: окно или короткий код → Xbox Live → XSTS → Minecraft → профиль. |
 | `instances.rs` | Сборки: создание, список, переименование. |
 | `store.rs` | Чтение и надёжная запись небольших JSON-файлов. |
 | `launch/log4j.rs` | Превращает XML-вывод log4j в обычные строки лога. |
@@ -116,7 +116,8 @@ Java: LaunchSettings.java_path → рантайм Mojang → Java из сист�
 подтянет ванильного родителя по `inheritsFrom` и поставит всё необходимое. Для Forge/NeoForge этого мало: их
 установщики запускают процессоры, это отдельная большая задача.
 
-**Вход через Microsoft.** Уже есть: `Core::microsoft_auth(client_id)` → `start` → `wait`, позже `refresh`. Токены ядро не
+**Вход через Microsoft.** Уже есть: `Core::microsoft_auth(client_id)` → `browser_login` → `finish_browser_login` (окно) или
+`start` → `wait` (короткий код), позже `refresh`. Токены ядро не
 хранит, этим занимается приложение (`app/src-tauri/src/account.rs`).
 
 **Новая платформа.** `Platform::current` и `runtime::platform_key`.

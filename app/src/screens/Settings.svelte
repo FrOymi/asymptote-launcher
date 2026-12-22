@@ -118,14 +118,14 @@
     <h1>Аккаунт</h1>
     <div class="field">
       {#if app.account}
-        <p>Вы вошли как <strong>{app.account.name}</strong>. Аккаунт сохраняется и в офлайн-режиме.</p>
+        <p>Вы вошли как <strong>{app.account.name}</strong>. Аккаунт сохраняется и в офлайн-режиме, а при запуске лаунчер сам включает онлайн.</p>
         <div class="pair">
-          <button class="btn" onclick={() => app.openLogin()}>Войти в другой аккаунт</button>
+          <button class="btn" onclick={() => app.openLogin(false)}>Войти в другой аккаунт</button>
           <button class="btn" onclick={() => app.logout()}>Выйти</button>
         </div>
       {:else}
-        <p>Аккаунт Microsoft нужен для онлайн-режима. В офлайне достаточно ника.</p>
-        <div><button class="btn" onclick={() => app.openLogin()}>Войти через Microsoft</button></div>
+        <p>Аккаунт Microsoft нужен для онлайн-режима. В офлайне достаточно ника. После входа отсюда режим не изменится, онлайн включается переключателем внизу слева.</p>
+        <div><button class="btn" onclick={() => app.openLogin(false)}>Войти через Microsoft</button></div>
       {/if}
     </div>
     <p class="small muted">Asymptote {app.info.appVersion}. Не является продуктом Mojang или Microsoft.</p>

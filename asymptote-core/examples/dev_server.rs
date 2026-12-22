@@ -79,6 +79,7 @@ async fn main() -> std::io::Result<()> {
             let request = String::from_utf8_lossy(&buf[..n]).to_string();
             let path = request.split_whitespace().nth(1).unwrap_or("/").to_string();
             let (status, body) = match path.as_str() {
+                page if page.starts_with("/oauth/authorize?") => (200, sign_in_page(page).into_bytes()),
                 // Первые два опроса — «ещё не подтвердил», третий — вход выполнен.
                 "/oauth/token" if request.contains("device_code") && polls.fetch_add(1, Ordering::SeqCst) % 3 != 2 => {
                     (400, json!({ "error": "authorization_pending" }).to_string().into_bytes())
@@ -88,7 +89,8 @@ async fn main() -> std::io::Result<()> {
                     None => (404, b"{}".to_vec()),
                 },
             };
-            let head = format!("HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            let head = format!("HTTP/1.1 {status} X\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                if path.starts_with("/oauth/authorize?") { "text/html; charset=utf-8" } else { "application/json" }, body.len());
             let _ = socket.write_all(head.as_bytes()).await;
             for chunk in body.chunks(128 * 1024) {
                 if socket.write_all(chunk).await.is_err() {
@@ -101,6 +103,17 @@ async fn main() -> std::io::Result<()> {
             let _ = socket.shutdown().await;
         });
     }
+}
+
+/// Поддельная страница Microsoft: две кнопки вместо логина и пароля.
+fn sign_in_page(path: &str) -> String {
+    let state = path.split(['?', '&']).find_map(|part| part.strip_prefix("state=")).unwrap_or_default();
+    let back = asymptote_core::auth::microsoft::REDIRECT_URI;
+    format!(
+        "<title>Dev sign-in</title><body style='font:18px sans-serif;padding:40px'><h1>Поддельный Microsoft</h1>\
+         <p><a id=ok href='{back}?code=dev&state={state}'>Войти как DemoPlayer</a></p>\
+         <p><a id=no href='{back}?error=access_denied&state={state}'>Отказаться</a></p>"
+    )
 }
 
 fn this_program() -> Vec<u8> {

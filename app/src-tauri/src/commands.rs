@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use asymptote_core::{
-    AuthFailure, CancellationToken, CoreError, DeviceCode, GameEvent, GameEventCallback, GameId, Instance, PlayerProfile,
+    AuthFailure, CancellationToken, CoreError, DeviceCode, GameEvent, GameEventCallback, GameId, Instance, MicrosoftSession, PlayerProfile,
     ProgressCallback, ProgressEvent, RepairReport, VersionManifest,
 };
 use serde::{Deserialize, Serialize};
@@ -16,8 +16,9 @@ use tauri_plugin_opener::OpenerExt;
 use crate::config;
 use crate::error::{AppError, AppResult};
 use crate::folders;
+use crate::login_window;
 use crate::settings::{recommended_memory, AfterLaunch, Mode, Settings};
-use crate::state::{lock, AppState, Running, REPAIR_JOB};
+use crate::state::{lock, AppState, PendingLogin, Running, REPAIR_JOB};
 
 // ---- что можно запустить ----
 
@@ -412,20 +413,27 @@ pub async fn pick_java(app: AppHandle) -> AppResult<Option<JavaChoice>> {
 
 // ---- вход через Microsoft ----
 
+/// Обновляет вход заранее, при запуске лаунчера: «Играть» не ждёт Microsoft, а об устаревшем входе узнаём сразу.
+/// Возвращает профиль: ник могли сменить. Нет связи — не ошибка, останется сохранённый профиль.
+#[tauri::command]
+pub async fn check_session(state: State<'_, AppState>) -> AppResult<Option<PlayerProfile>> {
+    if state.settings().mode == Mode::Online {
+        state.account().await?;
+    }
+    Ok(state.accounts.profile())
+}
+
 #[tauri::command]
 pub async fn login_start(state: State<'_, AppState>) -> AppResult<DeviceCode> {
     let code = state.core().microsoft_auth(config::ms_client_id())?.start().await?;
-    let previous = lock(&state.login).replace((code.clone(), CancellationToken::new()));
-    if let Some((_, cancel)) = previous {
-        cancel.cancel();
-    }
+    state.begin_login(Some(code.clone()));
     Ok(code)
 }
 
 /// Адрес берём из ответа Microsoft, а не от интерфейса, чтобы команда не могла открыть что угодно.
 #[tauri::command(async)]
 pub fn login_open_page(app: AppHandle, state: State<'_, AppState>) -> AppResult<()> {
-    let url = lock(&state.login).as_ref().map(|(code, _)| code.verification_uri.clone());
+    let url = lock(&state.login).as_ref().and_then(|login| login.code.as_ref()).map(|code| code.verification_uri.clone());
     match url.filter(|url| url.starts_with("https://")) {
         Some(url) => app.opener().open_url(url, None::<&str>).map_err(|err| AppError::new("io", err.to_string())),
         None => Err(CoreError::Auth(AuthFailure::CodeExpired).into()),
@@ -439,28 +447,52 @@ pub struct LoginResult {
     remembered: bool,
 }
 
-/// Ждёт подтверждения в браузере. При успехе включает онлайн-режим; прежний аккаунт заменяется.
+/// Ждёт подтверждения в браузере. Прежний аккаунт заменяется. Режим не меняет: это решает интерфейс, потому что
+/// вход из настроек оставляет игрока в офлайне, а вход через переключатель включает онлайн.
 #[tauri::command]
 pub async fn login_wait(state: State<'_, AppState>) -> AppResult<LoginResult> {
-    let (code, cancel) = lock(&state.login).clone().ok_or(CoreError::Auth(AuthFailure::CodeExpired))?;
+    let Some(PendingLogin { cancel, code: Some(code) }) = lock(&state.login).clone() else {
+        return Err(CoreError::Auth(AuthFailure::CodeExpired).into());
+    };
     let session = state.core().microsoft_auth(config::ms_client_id())?.wait(&code, &cancel).await?;
+    remember_login(&state, session).await
+}
+
+/// Вход через отдельное окно со страницей Microsoft. Окно закрывается само при любом исходе; если его закрыл
+/// пользователь, вход считается отменённым.
+#[tauri::command]
+pub async fn login_window(app: AppHandle, state: State<'_, AppState>) -> AppResult<LoginResult> {
+    let auth = state.core().microsoft_auth(config::ms_client_id())?;
+    let cancel = state.begin_login(None);
+    let login = auth.browser_login()?;
+    let answer = login_window::ask(&app, &login, &cancel).await?;
+    let session = tokio::select! {
+        session = auth.finish_browser_login(&login, &answer) => session?,
+        _ = cancel.cancelled() => return Err(CoreError::Cancelled.into()),
+    };
+    remember_login(&state, session).await
+}
+
+async fn remember_login(state: &AppState, session: MicrosoftSession) -> AppResult<LoginResult> {
+    // Замок до сохранения: иначе обновление прежнего аккаунта, идущее в это время, записалось бы поверх нового.
+    let mut current = state.session.lock().await;
     let remembered = state.accounts.save(&session).await?;
     let profile = session.profile.clone();
-    *state.session.lock().await = Some(session);
-    state.update_settings(|s| s.mode = Mode::Online)?;
+    *current = Some(session);
     Ok(LoginResult { profile, remembered })
 }
 
 #[tauri::command]
 pub fn login_cancel(state: State<'_, AppState>) {
-    if let Some((_, cancel)) = lock(&state.login).take() {
-        cancel.cancel();
+    if let Some(login) = lock(&state.login).take() {
+        login.cancel.cancel();
     }
 }
 
 #[tauri::command]
 pub async fn logout(state: State<'_, AppState>) -> AppResult<()> {
-    *state.session.lock().await = None;
+    let mut session = state.session.lock().await;
+    *session = None;
     state.accounts.clear().await;
     state.update_settings(|s| s.mode = Mode::Offline)?;
     Ok(())

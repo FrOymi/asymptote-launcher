@@ -62,8 +62,10 @@ dependencies = [
 name = "asymptote-core"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "dirs 5.0.1",
  "futures",
+ "getrandom 0.2.17",
  "hex",
  "junction",
  "md5",
@@ -72,6 +74,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha1",
+ "sha2 0.10.9",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",

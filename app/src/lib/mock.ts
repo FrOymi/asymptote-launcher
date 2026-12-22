@@ -137,15 +137,16 @@ const commands: Record<string, (args: any) => unknown> = {
   pick_data_dir: () => ((settings.dataDir = "D:\\Games\\Asymptote"), true),
   reset_data_dir: () => void (settings.dataDir = null),
   pick_java: () => ({ path: "C:\\Program Files\\Java\\jdk-21\\bin\\java.exe", major: 21 }),
+  check_session: () => account,
   login_start: () => ((loginAborted = false), { userCode: "HJ4K-9QLT", verificationUri: "https://www.microsoft.com/link", expiresIn: 900 }),
   login_open_page: () => undefined,
+  login_window: () => ((loginAborted = false), commands.login_wait({})),
   login_wait: async () => {
     for (let i = 0; i < 30; i++) {
       await sleep(120);
       if (loginAborted) return fail("cancelled");
     }
     account = { uuid: "0", name: "DemoPlayer" };
-    settings.mode = "online";
     return { profile: account, remembered: true };
   },
   login_cancel: () => void (loginAborted = true),

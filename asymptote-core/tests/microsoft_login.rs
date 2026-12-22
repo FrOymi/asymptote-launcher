@@ -3,6 +3,7 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
+use asymptote_core::auth::microsoft::REDIRECT_URI;
 use asymptote_core::{AuthEndpoints, AuthFailure, CancellationToken, Core, CoreError, LauncherPaths, MicrosoftAuth};
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -104,6 +105,37 @@ async fn full_login_after_the_user_confirms() {
 }
 
 #[tokio::test]
+async fn login_in_a_window_needs_no_code_from_the_user() {
+    let profile = ("/mc/minecraft/profile", 200, json!({ "id": "0123456789abcdef0123456789abcdef", "name": "Fr0ymi" }));
+    let (auth, seen) = scripted(vec![tokens(), xbox("/xbl"), xbox("/xsts"), minecraft(), profile]).await;
+    let login = auth.browser_login().unwrap();
+    let query: std::collections::HashMap<_, _> = login.url.query_pairs().into_owned().collect();
+    assert_eq!(query["code_challenge_method"], "S256");
+    assert_eq!(query["redirect_uri"], REDIRECT_URI);
+    assert_ne!(query["state"], auth.browser_login().unwrap().url.query_pairs().find(|(k, _)| k == "state").unwrap().1);
+
+    let back = |rest: &str| reqwest::Url::parse(&format!("{REDIRECT_URI}?{rest}")).unwrap();
+    assert!(!login.is_finished_by(&login.url));
+    assert!(!login.is_finished_by(&reqwest::Url::parse("https://evil.example/common/oauth2/nativeclient?code=1").unwrap()));
+
+    // Отказ и чужие ответы не доходят до обмена кода.
+    let state = &query["state"];
+    let declined = back(&format!("error=access_denied&state={state}"));
+    assert_eq!(failure(auth.finish_browser_login(&login, &declined).await), AuthFailure::Declined);
+    for bad in ["code=C&state=other".to_string(), "code=C".to_string(), format!("state={state}")] {
+        assert!(matches!(failure(auth.finish_browser_login(&login, &back(&bad)).await), AuthFailure::Other(_)), "{bad}");
+    }
+    assert!(seen.lock().unwrap().is_empty());
+
+    let answer = back(&format!("code=ONE-TIME&state={state}"));
+    assert!(login.is_finished_by(&answer));
+    let session = auth.finish_browser_login(&login, &answer).await.unwrap();
+    assert_eq!((session.profile.name.as_str(), session.refresh_token.as_str()), ("Fr0ymi", "REFRESH-2"));
+    let request = seen.lock().unwrap()[0].clone();
+    assert!(request.contains("grant_type=authorization_code") && request.contains("code=ONE-TIME") && request.contains("code_verifier="));
+}
+
+#[tokio::test]
 async fn failures_have_their_own_reasons() {
     let (auth, _) = scripted(vec![device_code(), ("/oauth/token", 400, json!({ "error": "authorization_declined" }))]).await;
     let code = auth.start().await.unwrap();
@@ -122,6 +154,11 @@ async fn failures_have_their_own_reasons() {
     let (auth, _) =
         scripted(vec![tokens(), xbox("/xbl"), xbox("/xsts"), minecraft(), ("/mc/minecraft/profile", 404, json!({}))]).await;
     assert_eq!(failure(auth.refresh("OLD").await), AuthFailure::NoMinecraft);
+
+    // Настоящий ответ Microsoft, когда в портале не включён «Allow public client flows».
+    let rejected = json!({ "error": "invalid_client", "error_description": "AADSTS70002: The client application must be marked as 'mobile.'" });
+    let (auth, _) = scripted(vec![("/oauth/devicecode", 401, rejected)]).await;
+    assert!(matches!(failure(auth.start().await), AuthFailure::AppMisconfigured(details) if details.contains("AADSTS70002")));
 
     let core = Core::new(LauncherPaths::new("/unused")).unwrap();
     assert_eq!(failure(core.microsoft_auth("  ")), AuthFailure::NotConfigured);

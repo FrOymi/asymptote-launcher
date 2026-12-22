@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 /// Id приложения из портала Azure. Как получить — `docs/MICROSOFT.md`. Это не секрет: он виден всем,
 /// кто входит через лаунчер. Можно вписать сюда или передать при сборке переменной окружения.
-const MS_CLIENT_ID: &str = "";
+const MS_CLIENT_ID: &str = "c94121d5-29b6-482d-b08d-d01e49f03d82";
 
 pub fn ms_client_id() -> &'static str {
     match option_env!("ASYMPTOTE_MS_CLIENT_ID") {

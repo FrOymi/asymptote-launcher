@@ -67,6 +67,10 @@ class App {
 
   toast = $state<{ text: string; error: boolean } | null>(null);
   loginOpen = $state(false);
+  /** Вход начат, чтобы играть онлайн (переключателем), а не просто добавить аккаунт в настройках. */
+  loginGoesOnline = $state(false);
+  /** Вход понадобился сам, без нажатия: сначала объясняем зачем и только потом открываем окно Microsoft. */
+  loginExpired = $state(false);
 
   scene: Scene | null = null;
   private toastTimer = 0;
@@ -141,6 +145,18 @@ class App {
     await Promise.all([api.onJob((e) => this.onJob(e)), api.onGame((e) => this.onGame(e))]);
     this.ready = true;
     void this.refreshManifest();
+    if (this.settings.mode === "online") void this.checkSession();
+  }
+
+  /** Обновляет вход в фоне. О сбоях связи молчим: играть можно и без неё. */
+  private async checkSession() {
+    try {
+      this.account = (await api.checkSession()) ?? this.account;
+    } catch (e) {
+      const error = toError(e);
+      if (error.kind !== "auth_session_expired" || this.settings.mode !== "online" || this.loginOpen) return;
+      this.openLogin(true, true);
+    }
   }
 
   private fill({ settings, library, manifest, account, running, ...info }: Bootstrap) {
@@ -202,7 +218,7 @@ class App {
   async switchMode() {
     if (this.settings.mode === "online") return this.applyMode("offline");
     if (this.account) return this.applyMode("online");
-    this.openLogin();
+    this.openLogin(true);
   }
 
   private async applyMode(mode: Mode) {
@@ -211,9 +227,12 @@ class App {
     await this.saveNow();
   }
 
-  openLogin() {
+  /** `goOnline` — после входа сразу включить онлайн. Из настроек режим остаётся прежним. */
+  openLogin(goOnline: boolean, expired = false) {
     this.loginOpen = true;
-    if (this.settings.mode === "offline") setLight(WARMING_UP);
+    this.loginExpired = expired;
+    this.loginGoesOnline = goOnline;
+    if (goOnline && this.settings.mode === "offline") setLight(WARMING_UP);
   }
 
   closeLogin() {
@@ -221,11 +240,15 @@ class App {
     setLight(this.settings.mode === "online" ? 1 : 0);
   }
 
-  loggedIn(profile: Profile, remembered: boolean) {
+  async loggedIn(profile: Profile, remembered: boolean) {
     this.account = profile;
-    this.settings.mode = "online";
+    if (this.loginGoesOnline) this.settings.mode = "online";
     this.closeLogin();
-    this.say(remembered ? `Вы вошли как ${profile.name}` : `Вы вошли как ${profile.name}. Система не дала сохранить вход: после перезапуска понадобится войти снова.`);
+    let text = `Вы вошли как ${profile.name}.`;
+    if (!remembered) text += " Система не дала сохранить вход: после перезапуска понадобится войти снова.";
+    if (this.settings.mode === "offline") text += " Чтобы играть онлайн, переключите режим внизу слева.";
+    this.say(text);
+    await this.saveNow();
   }
 
   async logout() {
@@ -422,7 +445,10 @@ class App {
       const error: AppError = toError(e);
       if (error.kind === "cancelled") return false;
       console.error(error.kind, error.message);
-      if (error.kind === "auth_session_expired" && this.settings.mode === "online") this.openLogin();
+      if (error.kind === "auth_session_expired" && this.settings.mode === "online") {
+        this.openLogin(true, true);
+        return false;
+      }
       this.say(errorText(error), true);
       return false;
     }

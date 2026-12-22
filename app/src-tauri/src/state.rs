@@ -37,7 +37,7 @@ pub struct AppState {
     pub running: Mutex<HashMap<GameId, Running>>,
     pub accounts: AccountStore,
     pub session: tokio::sync::Mutex<Option<MicrosoftSession>>,
-    pub login: Mutex<Option<(DeviceCode, CancellationToken)>>,
+    pub login: Mutex<Option<PendingLogin>>,
     pub total_memory_mb: u32,
 }
 
@@ -46,11 +46,31 @@ pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Начатый вход. Новый вход отменяет прежний.
+#[derive(Clone)]
+pub struct PendingLogin {
+    pub cancel: CancellationToken,
+    /// `None`, если входят через окно.
+    pub code: Option<DeviceCode>,
+}
+
 impl AppState {
+    pub fn begin_login(&self, code: Option<DeviceCode>) -> CancellationToken {
+        let cancel = CancellationToken::new();
+        let previous = lock(&self.login).replace(PendingLogin { cancel: cancel.clone(), code });
+        if let Some(previous) = previous {
+            previous.cancel.cancel();
+        }
+        cancel
+    }
+
     /// `home` — папка лаунчера: здесь настройки и, если не выбрана другая, сама игра.
     pub fn load(home: PathBuf) -> AppResult<Self> {
         let settings_path = home.join("settings.json");
-        let settings: Settings = read_json(&settings_path)?.unwrap_or_default();
+        let mut settings: Settings = read_json(&settings_path)?.unwrap_or_default();
+        let accounts = AccountStore::new(home.join("account.json"));
+        // Кто вошёл в аккаунт, начинает в онлайне, даже если в прошлый раз закончил в офлайне. Остальные — в офлайне.
+        settings.mode = if accounts.profile().is_some() { Mode::Online } else { Mode::Offline };
         let data_dir = settings.data_dir.clone().unwrap_or_else(|| home.clone());
 
         let mut system = sysinfo::System::new();
@@ -59,7 +79,7 @@ impl AppState {
             core: RwLock::new(Arc::new(make_core(data_dir)?)),
             settings: Mutex::new(settings),
             settings_path,
-            accounts: AccountStore::new(home.join("account.json")),
+            accounts,
             default_data_dir: home,
             games: GameManager::new(),
             jobs: Mutex::default(),
@@ -155,4 +175,27 @@ fn make_core(data_dir: PathBuf) -> AppResult<Core> {
             }),
         None => core,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signed_in_player_starts_online_and_others_offline() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().to_path_buf();
+        let mode = || AppState::load(home.clone()).unwrap().settings().mode;
+        assert_eq!(mode(), Mode::Offline, "the first start");
+
+        // Вошёл, а потом вернулся в офлайн: следующий запуск всё равно онлайн.
+        std::fs::write(home.join("account.json"), r#"{ "uuid": "0", "name": "Steve" }"#).unwrap();
+        std::fs::write(home.join("settings.json"), r#"{ "mode": "offline" }"#).unwrap();
+        assert_eq!(mode(), Mode::Online);
+
+        // Аккаунта больше нет, а в настройках остался онлайн.
+        std::fs::remove_file(home.join("account.json")).unwrap();
+        std::fs::write(home.join("settings.json"), r#"{ "mode": "online" }"#).unwrap();
+        assert_eq!(mode(), Mode::Offline);
+    }
 }

@@ -52,6 +52,7 @@ export type CoreErrorKind =
   // вход через Microsoft
   | "auth_not_configured"
   | "auth_app_not_approved"
+  | "auth_app_misconfigured"
   | "auth_declined"
   | "auth_code_expired"
   | "auth_session_expired"

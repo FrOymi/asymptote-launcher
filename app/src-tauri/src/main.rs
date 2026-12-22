@@ -6,6 +6,7 @@ mod commands;
 mod config;
 mod error;
 mod folders;
+mod login_window;
 mod settings;
 mod state;
 
@@ -15,15 +16,19 @@ use tauri::Manager;
 fn main() {
     tracing_subscriber::fmt::init();
 
-    tauri::Builder::default()
-        // Второй запуск не открывает второе окно (два лаунчера писали бы в одни файлы), а показывает первое.
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+    let mut builder = tauri::Builder::default();
+    // Второй запуск не открывает второе окно (два лаунчера писали бы в одни файлы), а показывает первое.
+    // У проверочного лаунчера своя папка, поэтому он может работать рядом с настоящим.
+    if config::test_home().is_none() {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.show();
                 let _ = window.unminimize();
                 let _ = window.set_focus();
             }
-        }))
+        }));
+    }
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
@@ -56,6 +61,8 @@ fn main() {
             commands::pick_data_dir,
             commands::reset_data_dir,
             commands::pick_java,
+            commands::check_session,
+            commands::login_window,
             commands::login_start,
             commands::login_open_page,
             commands::login_wait,

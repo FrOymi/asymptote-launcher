@@ -21,6 +21,7 @@ const TEXTS: Record<string, string> = {
   trash: "Не удалось переместить папку в корзину. Возможно, она открыта в другой программе.",
   auth_not_configured: "В этой сборке лаунчера вход через Microsoft ещё не подключён.",
   auth_app_not_approved: "Microsoft ещё не разрешила этому лаунчеру вход в Minecraft.",
+  auth_app_misconfigured: "Microsoft не принимает вход от этого лаунчера: автору нужно включить «Allow public client flows» в портале Azure.",
   auth_declined: "Вход отменён на странице Microsoft.",
   auth_code_expired: "Код устарел. Начните вход заново.",
   auth_session_expired: "Microsoft просит войти в аккаунт заново.",

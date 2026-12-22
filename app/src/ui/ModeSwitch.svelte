@@ -4,7 +4,7 @@
   const online = $derived(app.settings.mode === "online");
 </script>
 
-<button role="switch" aria-checked={online} aria-label="Онлайн-режим" onclick={() => app.switchMode()} class={{ online, warming: app.loginOpen }}>
+<button role="switch" aria-checked={online} aria-label="Онлайн-режим" onclick={() => app.switchMode()} class={{ online, warming: app.loginOpen && app.loginGoesOnline }}>
   <span class="name">Офлайн</span>
   <span class="track"><span class="knob"></span></span>
   <span class="name">Онлайн</span>

@@ -183,6 +183,7 @@ fn frontend_types_cover_every_stage_event_and_error_kind() {
         CoreError::InstanceNotFound("x".into()),
         CoreError::Auth(AuthFailure::NotConfigured),
         CoreError::Auth(AuthFailure::AppNotApproved),
+        CoreError::Auth(AuthFailure::AppMisconfigured("x".into())),
         CoreError::Auth(AuthFailure::Declined),
         CoreError::Auth(AuthFailure::CodeExpired),
         CoreError::Auth(AuthFailure::SessionExpired),

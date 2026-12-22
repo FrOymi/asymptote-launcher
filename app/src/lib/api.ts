@@ -38,6 +38,8 @@ export const api = {
   resetDataDir: () => invoke<void>("reset_data_dir"),
   pickJava: () => invoke<{ path: string; major: number } | null>("pick_java"),
 
+  checkSession: () => invoke<Profile | null>("check_session"),
+  loginWindow: () => invoke<{ profile: Profile; remembered: boolean }>("login_window"),
   loginStart: () => invoke<DeviceCode>("login_start"),
   loginOpenPage: () => invoke<void>("login_open_page"),
   loginWait: () => invoke<{ profile: Profile; remembered: boolean }>("login_wait"),

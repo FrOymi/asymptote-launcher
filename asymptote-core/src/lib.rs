@@ -47,7 +47,7 @@ use std::time::Duration;
 use reqwest::Client;
 use serde::Serialize;
 
-pub use auth::microsoft::{AuthEndpoints, DeviceCode, MicrosoftAuth, MicrosoftSession, PlayerProfile};
+pub use auth::microsoft::{AuthEndpoints, BrowserLogin, DeviceCode, MicrosoftAuth, MicrosoftSession, PlayerProfile};
 pub use auth::{is_valid_username, Account};
 pub use download::{DownloadTask, Downloader, VerifyMode};
 pub use error::{AuthFailure, CoreError, IoContext, Result};

@@ -75,6 +75,9 @@ pub enum AuthFailure {
     NotConfigured,
     #[error("the Microsoft application is not approved for Minecraft services")]
     AppNotApproved,
+    /// В портале Azure не разрешён вход по коду («Allow public client flows») или id приложения неверный.
+    #[error("Microsoft rejected the application settings: {0}")]
+    AppMisconfigured(String),
     #[error("the user declined the request")]
     Declined,
     #[error("the sign-in code has expired")]
@@ -101,6 +104,7 @@ impl AuthFailure {
         match self {
             AuthFailure::NotConfigured => "auth_not_configured",
             AuthFailure::AppNotApproved => "auth_app_not_approved",
+            AuthFailure::AppMisconfigured(_) => "auth_app_misconfigured",
             AuthFailure::Declined => "auth_declined",
             AuthFailure::CodeExpired => "auth_code_expired",
             AuthFailure::SessionExpired => "auth_session_expired",

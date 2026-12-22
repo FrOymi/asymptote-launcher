@@ -10,7 +10,15 @@ use asymptote_core::{Account, AuthFailure, CoreError, MicrosoftSession, PlayerPr
 
 use crate::error::AppResult;
 
-const SERVICE: &str = "AsymptoteLauncher";
+/// У проверочного лаунчера своя запись, чтобы поддельный вход не затёр настоящий.
+fn service() -> &'static str {
+    if crate::config::test_home().is_some() {
+        "AsymptoteLauncher-test"
+    } else {
+        "AsymptoteLauncher"
+    }
+}
+
 /// Windows ограничивает одну запись 2560 байтами, а токен бывает длиннее, поэтому режем его на части.
 const CHUNK: usize = 2000;
 const MAX_CHUNKS: usize = 8;
@@ -68,7 +76,7 @@ async fn blocking<T: Send + 'static>(job: impl FnOnce() -> keyring::Result<T> + 
 }
 
 fn entry(index: usize) -> keyring::Result<keyring::Entry> {
-    keyring::Entry::new(SERVICE, &format!("microsoft-refresh-{index}"))
+    keyring::Entry::new(service(), &format!("microsoft-refresh-{index}"))
 }
 
 fn write_secret(token: &str) -> keyring::Result<()> {
