@@ -13,6 +13,8 @@ use tokio::sync::mpsc;
 
 use crate::config;
 use crate::error::{AppError, AppResult};
+use crate::folders;
+use crate::state::AppState;
 
 const TITLE: &str = "Вход в аккаунт Microsoft";
 
@@ -32,6 +34,7 @@ pub async fn ask(app: &AppHandle, login: &BrowserLogin, cancel: &CancellationTok
         .min_inner_size(400.0, 520.0)
         .maximizable(false)
         .incognito(true)
+        .data_directory(folders::window_cache(app.state::<AppState>().home()))
         .on_navigation(move |url| {
             if finished.is_finished_by(url) {
                 let _ = on_answer.send(Some(url.clone()));

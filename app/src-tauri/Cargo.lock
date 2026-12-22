@@ -90,6 +90,7 @@ dependencies = [
  "asymptote-core",
  "keyring",
  "serde",
+ "serde_json",
  "sysinfo",
  "tauri",
  "tauri-build",

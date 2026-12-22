@@ -26,10 +26,11 @@ impl LauncherPaths {
         Self { root: root.into() }
     }
 
-    /// `%APPDATA%\AsymptoteLauncher` на Windows, `~/.local/share/AsymptoteLauncher` на Linux и т.д.
+    /// `%LOCALAPPDATA%\AsymptoteLauncher` на Windows, `~/.local/share/AsymptoteLauncher` на Linux и т.д.
+    /// Не Roaming: в рабочих сетях Windows копирует его на сервер при каждом входе, а игра занимает гигабайты.
     /// Одна папка на всё: ею пользуются и приложение, и консольный пример `launch`.
     pub fn default_location() -> Result<Self> {
-        let base = dirs::data_dir().ok_or(CoreError::NoDataDir)?;
+        let base = dirs::data_local_dir().ok_or(CoreError::NoDataDir)?;
         Ok(Self::new(base.join("AsymptoteLauncher")))
     }
 
@@ -136,9 +137,14 @@ impl LauncherPaths {
         self.root.join("instances")
     }
 
+    /// Игровые папки обычных версий, если у каждой своя.
+    pub fn games(&self) -> PathBuf {
+        self.root.join("games")
+    }
+
     /// Отдельная игровая папка обычной версии (настройка «своя папка для каждой версии»).
     pub fn version_game_dir(&self, version_id: &str) -> PathBuf {
-        self.root.join("games").join(version_id)
+        self.games().join(version_id)
     }
 
     /// Где играет обычная версия: в своей папке или в общей для всех.

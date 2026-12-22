@@ -1,41 +1,114 @@
-//! Где лаунчер хранит файлы. Всё лежит в одной папке: и настройки, и игра.
+//! Где лаунчер хранит файлы. Всё лежит в одной папке: программа, настройки, игра и кэш окна.
 
+use std::io;
 use std::path::{Path, PathBuf};
 
+use asymptote_core::store::{read_json, write_json};
 use asymptote_core::LauncherPaths;
 
-const SETTINGS: &str = "settings.json";
-const ACCOUNT: &str = "account.json";
+use crate::settings::Settings;
+
+pub const SETTINGS: &str = "settings.json";
+pub const ACCOUNT: &str = "account.json";
 /// Имя папки, которую лаунчер заводит внутри выбранной пользователем.
 const FOLDER_NAME: &str = "AsymptoteLauncher";
+/// По этому файлу рядом с программой видно, что её поставил установщик.
+const UNINSTALLER: &str = "uninstall.exe";
 
-/// Папка лаунчера. Первые сборки держали файлы в `com.asymptote.launcher`: такая папка один раз переименовывается.
-/// Если переименовать нельзя (новая уже занята, файлы открыты), продолжаем работать со старой: миры важнее имени.
-pub fn launcher_home(new: PathBuf, old_config: &Path, old_data: &Path) -> PathBuf {
-    if new.join(SETTINGS).is_file() || !(old_config.join(SETTINGS).is_file() || old_data.is_dir()) {
-        return new;
-    }
-    if new.exists() {
-        tracing::warn!(new = %new.display(), "both launcher folders exist, keeping the old one");
-        return old_data.to_path_buf();
-    }
-    if old_data.is_dir() {
-        if let Err(err) = std::fs::rename(old_data, &new) {
-            tracing::warn!(%err, "cannot rename the launcher folder, keeping the old one");
-            return old_data.to_path_buf();
+/// Папка, куда поставили программу. `None` — запущен просто файл, без установки.
+pub fn installed_dir(exe: Option<PathBuf>) -> Option<PathBuf> {
+    let dir = exe?.parent()?.to_path_buf();
+    dir.join(UNINSTALLER).is_file().then_some(dir)
+}
+
+/// Кэш окна (WebView2). Без явного адреса Windows завела бы для него ещё одну папку.
+pub fn window_cache(home: &Path) -> PathBuf {
+    home.join("webview")
+}
+
+/// Собирает файлы из прежних папок лаунчера в `home`. Возвращает папку, с которой работать: если перенести не вышло
+/// (файлы заняты, имена совпали), это прежняя папка, чтобы миры не «пропали».
+pub fn gather(home: PathBuf, old_places: &[PathBuf]) -> PathBuf {
+    for old in old_places {
+        if home.join(SETTINGS).is_file() {
+            break;
+        }
+        let empty = std::fs::read_dir(old).map_or(true, |mut entries| entries.next().is_none());
+        if *old == home || empty {
+            continue;
+        }
+        let moved = match move_all(old, &home) {
+            // Другой диск: гигабайты не копируем, игра остаётся на месте как выбранная папка.
+            Err(err) if err.kind() == io::ErrorKind::CrossesDevices => adopt(old, &home),
+            other => other,
+        };
+        if let Err(err) = moved {
+            tracing::warn!(%err, old = %old.display(), "cannot move the launcher folder, keeping the old one");
+            return old.clone();
         }
     }
-    // В Linux настройки лежали отдельно от данных. В Windows и macOS они уже переехали вместе с папкой.
+    home
+}
+
+/// Переименовывает содержимое, поэтому это мгновенно при любом размере. Либо переезжает всё, либо ничего.
+fn move_all(old: &Path, home: &Path) -> io::Result<()> {
+    let settings = read_settings(old)?;
+    let names: Vec<_> = std::fs::read_dir(old)?.map(|e| e.map(|e| e.file_name())).collect::<io::Result<_>>()?;
+    if let Some(name) = names.iter().find(|name| home.join(name).exists()) {
+        return Err(io::Error::new(io::ErrorKind::AlreadyExists, name.to_string_lossy().into_owned()));
+    }
+    std::fs::create_dir_all(home)?;
+    let mut done = Vec::new();
+    // Настройки последними: они означают, что переезд закончен. Прерванный продолжится при следующем запуске.
+    let result = names.iter().filter(|name| *name != SETTINGS).try_for_each(|name| {
+        std::fs::rename(old.join(name), home.join(name))?;
+        done.push(name);
+        Ok(())
+    });
+    let result = result.and_then(|()| match settings {
+        Some(mut settings) => {
+            settings.data_dir = settings.data_dir.and_then(|dir| relocated(dir, old, home)).filter(|dir| dir != home);
+            settings.java_path = settings.java_path.and_then(|path| relocated(path, old, home));
+            write_json(&home.join(SETTINGS), &settings).map_err(io::Error::other)?;
+            let _ = std::fs::remove_file(old.join(SETTINGS));
+            Ok(())
+        }
+        None => Ok(()),
+    });
+    if result.is_err() {
+        for name in done {
+            let _ = std::fs::rename(home.join(name), old.join(name));
+        }
+        return result;
+    }
+    let _ = std::fs::remove_dir(old);
+    Ok(())
+}
+
+fn adopt(old: &Path, home: &Path) -> io::Result<()> {
+    let mut settings = read_settings(old)?.unwrap_or_default();
+    settings.data_dir.get_or_insert_with(|| old.to_path_buf());
+    if old.join(ACCOUNT).is_file() {
+        std::fs::copy(old.join(ACCOUNT), home.join(ACCOUNT))?;
+    }
+    write_json(&home.join(SETTINGS), &settings).map_err(io::Error::other)?;
     for name in [SETTINGS, ACCOUNT] {
-        let old = old_config.join(name);
-        if old.is_file() {
-            let moved = std::fs::create_dir_all(&new).and_then(|()| std::fs::rename(&old, new.join(name)));
-            if let Err(err) = moved {
-                tracing::warn!(%err, name, "cannot move the file to the new launcher folder");
-            }
-        }
+        let _ = std::fs::remove_file(old.join(name));
     }
-    new
+    Ok(())
+}
+
+fn read_settings(dir: &Path) -> io::Result<Option<Settings>> {
+    read_json(&dir.join(SETTINGS)).map_err(io::Error::other)
+}
+
+/// Путь внутри прежней папки после переезда.
+fn relocated(path: PathBuf, old: &Path, home: &Path) -> Option<PathBuf> {
+    Some(match path.strip_prefix(old) {
+        Ok(rest) if rest.as_os_str().is_empty() => home.to_path_buf(),
+        Ok(rest) => home.join(rest),
+        Err(_) => path,
+    })
 }
 
 /// Папка для игры внутри выбранной пользователем. Пустую папку и прежнюю папку лаунчера берём как есть, а в папке
@@ -78,23 +151,52 @@ mod tests {
     }
 
     #[test]
-    fn first_start_uses_the_new_folder() {
+    fn installed_program_keeps_everything_beside_itself() {
         let dir = tempfile::tempdir().unwrap();
-        let (new, old) = (dir.path().join("new"), dir.path().join("old"));
-        assert_eq!(launcher_home(new.clone(), &old, &old), new);
-        assert!(!old.exists());
+        let exe = Some(dir.path().join("asymptote-launcher.exe"));
+        assert_eq!(installed_dir(exe.clone()), None);
+        write(dir.path().join(UNINSTALLER));
+        assert_eq!(installed_dir(exe).as_deref(), Some(dir.path()));
     }
 
     #[test]
-    fn old_folder_is_renamed_with_worlds_and_settings() {
+    fn first_start_moves_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let (new, old) = (dir.path().join("new"), dir.path().join("old"));
-        write(old.join(SETTINGS));
+        assert_eq!(gather(new.clone(), std::slice::from_ref(&old)), new);
+        assert!(!old.exists() && !new.exists());
+    }
+
+    #[test]
+    fn old_folder_moves_next_to_the_program() {
+        let dir = tempfile::tempdir().unwrap();
+        let (new, old) = (dir.path().join("new"), dir.path().join("old"));
+        write(new.join("asymptote-launcher.exe"));
+        write(new.join(UNINSTALLER));
+        write(old.join(ACCOUNT));
         write(old.join("instances/default/saves/World/level.dat"));
-        assert_eq!(launcher_home(new.clone(), &old, &old), new);
-        assert!(new.join("instances/default/saves/World/level.dat").is_file());
+        let settings = serde_json::json!({ "nick": "Steve", "dataDir": old, "javaPath": old.join("runtimes").join("java.exe") });
+        fs::write(old.join(SETTINGS), settings.to_string()).unwrap();
+
+        assert_eq!(gather(new.clone(), std::slice::from_ref(&old)), new);
+        assert!(new.join("instances/default/saves/World/level.dat").is_file() && new.join(ACCOUNT).is_file());
         assert!(!old.exists(), "a second folder must not stay behind");
-        assert_eq!(launcher_home(new.clone(), &old, &old), new, "the second start changes nothing");
+        let settings = read_settings(&new).unwrap().unwrap();
+        assert_eq!((settings.nick.as_str(), settings.data_dir), ("Steve", None));
+        assert_eq!(settings.java_path, Some(new.join("runtimes").join("java.exe")));
+        assert_eq!(gather(new.clone(), &[old]), new, "the second start changes nothing");
+    }
+
+    #[test]
+    fn chosen_game_folder_is_not_touched() {
+        let dir = tempfile::tempdir().unwrap();
+        let (new, old, games) = (dir.path().join("new"), dir.path().join("old"), dir.path().join("games"));
+        write(games.join("instances/default/saves/World/level.dat"));
+        fs::create_dir(&old).unwrap();
+        fs::write(old.join(SETTINGS), serde_json::json!({ "dataDir": games }).to_string()).unwrap();
+        assert_eq!(gather(new.clone(), &[old]), new);
+        assert_eq!(read_settings(&new).unwrap().unwrap().data_dir, Some(games.clone()));
+        assert!(games.join("instances/default/saves/World/level.dat").is_file());
     }
 
     #[test]
@@ -104,19 +206,52 @@ mod tests {
         write(config.join(SETTINGS));
         write(config.join(ACCOUNT));
         write(data.join("versions/1/1.json"));
-        assert_eq!(launcher_home(new.clone(), &config, &data), new);
+        assert_eq!(gather(new.clone(), &[data, config]), new);
         assert!(new.join(SETTINGS).is_file() && new.join(ACCOUNT).is_file() && new.join("versions/1/1.json").is_file());
     }
 
     #[test]
-    fn nothing_is_overwritten_when_both_folders_have_files() {
+    fn nothing_is_overwritten_when_both_folders_have_worlds() {
         let dir = tempfile::tempdir().unwrap();
         let (new, old) = (dir.path().join("new"), dir.path().join("old"));
         write(old.join(SETTINGS));
+        write(old.join("instances/default/saves/World/level.dat"));
         write(new.join("instances/default/saves/Other/level.dat"));
-        assert_eq!(launcher_home(new.clone(), &old, &old), old);
-        assert!(old.join(SETTINGS).is_file());
+        assert_eq!(gather(new.clone(), std::slice::from_ref(&old)), old);
+        assert!(old.join(SETTINGS).is_file() && old.join("instances/default/saves/World/level.dat").is_file());
         assert!(new.join("instances/default/saves/Other/level.dat").is_file());
+    }
+
+    /// Игра ещё идёт из прежней папки: ничего не должно разъехаться по двум местам.
+    #[cfg(windows)]
+    #[test]
+    fn busy_files_cancel_the_whole_move() {
+        let dir = tempfile::tempdir().unwrap();
+        let (new, old) = (dir.path().join("new"), dir.path().join("old"));
+        write(old.join("assets/a"));
+        write(old.join("versions/1.jar"));
+        write(old.join(SETTINGS));
+        let busy = fs::File::open(old.join("versions/1.jar")).unwrap();
+        assert_eq!(gather(new.clone(), std::slice::from_ref(&old)), old);
+        assert!(old.join("assets/a").is_file() && old.join(SETTINGS).is_file() && !new.join("assets").exists());
+        drop(busy);
+        assert_eq!(gather(new.clone(), std::slice::from_ref(&old)), new);
+        assert!(new.join("assets/a").is_file() && new.join("versions/1.jar").is_file() && !old.exists());
+    }
+
+    #[test]
+    fn game_on_another_disk_stays_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let (new, old) = (dir.path().join("new"), dir.path().join("old"));
+        write(old.join(ACCOUNT));
+        write(old.join("instances/default/saves/World/level.dat"));
+        fs::write(old.join(SETTINGS), r#"{ "nick": "Steve" }"#).unwrap();
+        fs::create_dir(&new).unwrap();
+        adopt(&old, &new).unwrap();
+        let settings = read_settings(&new).unwrap().unwrap();
+        assert_eq!((settings.nick.as_str(), settings.data_dir), ("Steve", Some(old.clone())));
+        assert!(new.join(ACCOUNT).is_file() && !old.join(ACCOUNT).exists() && !old.join(SETTINGS).exists());
+        assert!(old.join("instances/default/saves/World/level.dat").is_file());
     }
 
     #[test]

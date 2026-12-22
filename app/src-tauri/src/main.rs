@@ -9,12 +9,17 @@ mod folders;
 mod login_window;
 mod settings;
 mod state;
+mod uninstall;
 
 use asymptote_core::LauncherPaths;
-use tauri::Manager;
+use tauri::{Manager, WebviewWindowBuilder};
 
 fn main() {
     tracing_subscriber::fmt::init();
+    let args: Vec<String> = std::env::args_os().skip(1).map(|arg| arg.to_string_lossy().into_owned()).collect();
+    if let Some(code) = uninstall::from_args(&args, std::env::current_exe().ok()) {
+        std::process::exit(code);
+    }
 
     let mut builder = tauri::Builder::default();
     // Второй запуск не открывает второе окно (два лаунчера писали бы в одни файлы), а показывает первое.
@@ -35,12 +40,37 @@ fn main() {
             let home = match config::test_home() {
                 Some(home) => home,
                 None => {
-                    let new = LauncherPaths::default_location()?.root().to_path_buf();
-                    folders::launcher_home(new, &app.path().app_config_dir()?, &app.path().app_data_dir()?)
+                    let usual = LauncherPaths::default_location()?.root().to_path_buf();
+                    let home = folders::installed_dir(std::env::current_exe().ok()).unwrap_or_else(|| usual.clone());
+                    let old_places = match config::test_old_home() {
+                        Some(old) => vec![old],
+                        // Прежние места: сначала последнее из них. Обычная папка — на случай, если программу
+                        // поставили в другую, а миры остались здесь.
+                        None => vec![
+                            usual,
+                            app.path().data_dir()?.join("AsymptoteLauncher"),
+                            app.path().app_data_dir()?,
+                            app.path().app_config_dir()?,
+                        ],
+                    };
+                    folders::gather(home, &old_places)
                 }
             };
-            let state = state::AppState::load(home)?;
-            app.manage(state);
+            let cache = folders::window_cache(&home);
+            app.manage(state::AppState::load(home)?);
+
+            // Окно создаём сами, а не по настройкам Tauri: его кэш должен лежать в папке лаунчера.
+            let window = app.config().app.windows[0].clone();
+            WebviewWindowBuilder::from_config(app.handle(), &window)?.data_directory(cache).build()?;
+            #[cfg(windows)]
+            {
+                // Кэш окна прежних версий. Больше ничего в этой папке нет; непустую она не удалит.
+                let old_cache = app.path().app_local_data_dir()?;
+                std::thread::spawn(move || {
+                    let _ = std::fs::remove_dir_all(old_cache.join("EBWebView"));
+                    let _ = std::fs::remove_dir(old_cache);
+                });
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

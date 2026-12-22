@@ -1,7 +1,7 @@
 //! Состояние приложения: одно на всё время работы, команды получают его через `State<AppState>`.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 
 use asymptote_core::store::{read_json, write_json};
@@ -88,6 +88,11 @@ impl AppState {
             login: Mutex::default(),
             total_memory_mb: (system.total_memory() / 1024 / 1024) as u32,
         })
+    }
+
+    /// Папка лаунчера: здесь настройки и кэш окна, даже если игра лежит в другой.
+    pub fn home(&self) -> &Path {
+        &self.default_data_dir
     }
 
     pub fn core(&self) -> Arc<Core> {

@@ -24,6 +24,11 @@ pub fn test_home() -> Option<PathBuf> {
     debug_variable("ASYMPTOTE_HOME").map(PathBuf::from)
 }
 
+/// Прежняя папка лаунчера для проверки переезда. В готовой программе всегда `None`.
+pub fn test_old_home() -> Option<PathBuf> {
+    debug_variable("ASYMPTOTE_OLD_HOME").map(PathBuf::from)
+}
+
 fn debug_variable(name: &str) -> Option<String> {
     if cfg!(debug_assertions) {
         std::env::var(name).ok().filter(|value| !value.is_empty())

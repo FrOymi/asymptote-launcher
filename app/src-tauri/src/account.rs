@@ -12,7 +12,7 @@ use crate::error::AppResult;
 
 /// У проверочного лаунчера своя запись, чтобы поддельный вход не затёр настоящий.
 fn service() -> &'static str {
-    if crate::config::test_home().is_some() {
+    if crate::config::test_home().or_else(crate::config::test_old_home).is_some() {
         "AsymptoteLauncher-test"
     } else {
         "AsymptoteLauncher"
@@ -103,7 +103,7 @@ fn read_secret() -> keyring::Result<String> {
     String::from_utf8(bytes).map_err(|err| keyring::Error::BadEncoding(err.into_bytes()))
 }
 
-fn clear_secret() {
+pub fn clear_secret() {
     for index in 0..MAX_CHUNKS {
         if !entry(index).is_ok_and(|entry| entry.delete_credential().is_ok()) {
             break;
