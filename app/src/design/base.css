@@ -29,6 +29,9 @@
   --pad: 48px;     /* отступ содержимого справа от колонки */
 }
 
+/* Компьютер не успевает рисовать (решает scene.ts): размытие под стеклом — самое дорогое для видеокарты */
+:root.lite { --blur: none; }
+
 *, *::before, *::after { box-sizing: border-box; }
 html, body, #app { height: 100%; margin: 0; }
 body {

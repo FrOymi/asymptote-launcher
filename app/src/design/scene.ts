@@ -6,8 +6,12 @@
 //
 // Внизу — мир: холмы и лес. Звезда над ними в офлайне едва тлеет, в онлайне восходит как солнце.
 //
+// Пока идёт загрузка, к линиям снаружи без конца стягиваются их бледные следы: каждый проходит половину оставшегося
+// пути, потом половину половины и так далее. Это и есть асимптота: сближение не прекращается и не заканчивается.
+//
 // Слои от дальнего к ближнему: небо, туманность, звезда и холмы (рисуются один раз в кэш) → звёзды → сетка → линии.
 // В покое сцена дрейфует с пониженной частотой кадров, а во время игры и в неактивном окне замирает совсем.
+// Если компьютер не успевает, сцена сама переходит в лёгкий режим (см. `watchSpeed`).
 
 import { mix, rotate } from "./color";
 import { onLight } from "./light";
@@ -22,6 +26,16 @@ const MORPH_SPEED = 6;
 const DRIFT = 0.012;
 const DRIFT_FPS = 12;
 const STARS = 170;
+/** Линии в покое: плавность поворота и расстояние между ними у звезды. К концу загрузки остаётся указанная доля. */
+const [BEND, BEND_LEFT] = [9500, 0.6];
+const [GAP, GAP_LEFT] = [96, 0.125];
+/** Следы, стягивающиеся к каждой линии: сколько их и насколько далеко появляется самый дальний. */
+const [TRACES, TRACE_SPREAD] = [4, 1.5];
+/** Пока небо меняется, оно рисуется с этой долей чёткости; полная возвращается, когда оно столько мс не менялось. */
+const [DRAFT, SETTLE_MS] = [0.5, 120];
+/** Лёгкий режим включается, если из стольких кадров подряд большинство длилось дольше указанного (мс). */
+const [WATCH_FRAMES, SLOW_FRAME] = [45, 26];
+const LITE_FRAME = 30;
 /** Размер картинки, в которой считается туманность; на экране она плавно растягивается. */
 const [GAS_W, GAS_H] = [320, 200];
 
@@ -68,22 +82,29 @@ function makeClouds(width: number, height: number, seed: number): Uint8ClampedAr
   const size = 64;
   const lattice = Float32Array.from({ length: size * size }, next);
   const at = (x: number, y: number) => lattice[(y & (size - 1)) * size + (x & (size - 1))];
+  // Вызывается больше миллиона раз при запуске, поэтому без временных массивов.
   const noise = (x: number, y: number) => {
-    const [ix, iy] = [Math.floor(x), Math.floor(y)];
-    const [fx, fy] = [x - ix, y - iy].map((t) => t * t * (3 - 2 * t));
+    const ix = Math.floor(x);
+    const iy = Math.floor(y);
+    const tx = x - ix;
+    const ty = y - iy;
+    const fx = tx * tx * (3 - 2 * tx);
+    const fy = ty * ty * (3 - 2 * ty);
     const top = at(ix, iy) * (1 - fx) + at(ix + 1, iy) * fx;
     const bottom = at(ix, iy + 1) * (1 - fx) + at(ix + 1, iy + 1) * fx;
     return top * (1 - fy) + bottom * fy;
   };
   const cloud = (x: number, y: number) => {
-    let [sum, weight] = [0, 0.5];
+    let sum = 0;
+    let weight = 0.5;
     for (let octave = 0; octave < 5; octave++, x = x * 2.03 + 7, y = y * 2.03 + 3, weight /= 2) sum += noise(x, y) * weight;
     return sum;
   };
   const alpha = new Uint8ClampedArray(width * height);
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
-      const [u, v] = [(x / width) * 4.2, (y / height) * 2.6];
+      const u = (x / width) * 4.2;
+      const v = (y / height) * 2.6;
       // Облако искажено другим облаком: получаются волокна, а не пятна.
       const warp = cloud(u + 11, v + 5) * 2.4;
       const density = Math.max(0, cloud(u + warp, v + warp * 0.6) - 0.4) / 0.4;
@@ -97,11 +118,15 @@ export class Scene {
   private ctx: CanvasRenderingContext2D;
   private sky = document.createElement("canvas");
   private skyKey = "";
+  private skyChanged = 0;
+  private skyDraft = false;
+  /** Контуры холмов зависят только от размера окна. */
+  private hills: { key: string; paths: Path2D[] } = { key: "", paths: [] };
   private clouds: HTMLCanvasElement[] = [];
   private stars: Star[];
   private width = 0;
   private height = 0;
-  private view: View = { x0: 0, axis: 0, bend: 1, gap: 90, lines: 1 };
+  private view: View = { x0: 0, axis: 0, bend: 1, gap: GAP, lines: 1 };
   private target: View = { ...this.view };
   /** Пройденный путь: один шаг — одно удвоение масштаба. */
   private travel = 0;
@@ -109,6 +134,10 @@ export class Scene {
   private targetSpeed = 0;
   private boost = 0;
   private paused = false;
+  private progress: number | null = null;
+  /** Лёгкий режим для слабых компьютеров и счётчики, по которым он включается. */
+  private lite = false;
+  private watched = { frames: 0, slow: 0 };
   /** Смещение от курсора: ближние звёзды сдвигаются сильнее, появляется глубина. */
   private look = { x: 0, y: 0, toX: 0, toY: 0 };
   private intro: { start: number; done: () => void } | null = null;
@@ -117,13 +146,15 @@ export class Scene {
   private frame = 0;
   private timer = 0;
   private last = 0;
+  /** Прошлый кадр сразу заказал следующий: только между такими кадрами время говорит о скорости компьютера. */
+  private flowing = false;
   private colors: Tokens | null = null;
   private level = 0;
   private cleanup: (() => void)[] = [];
   private still = matchMedia("(prefers-reduced-motion: reduce)");
 
   constructor(private canvas: HTMLCanvasElement) {
-    this.ctx = canvas.getContext("2d")!;
+    this.ctx = canvas.getContext("2d", { alpha: false })!;
     const next = random(26);
     this.stars = Array.from({ length: STARS }, () => ({
       angle: next() * Math.PI * 2, start: next(), near: 0.25 + 0.75 * next() ** 3, accent: next() > 0.8,
@@ -190,16 +221,25 @@ export class Scene {
   /** Куда линии должны прийти на главном экране (координаты окна). */
   place(x0: number, axis: number) {
     const first = this.view.x0 === 0;
-    Object.assign(this.target, { x0, axis, bend: 9500 });
+    Object.assign(this.target, { x0, axis });
+    this.aim();
     if (first && !this.intro) Object.assign(this.view, this.target);
     this.wake();
   }
 
   /** `progress`: null — покой, 0..1 — идёт загрузка (линии сближаются вместе с ней). */
   setProgress(progress: number | null) {
-    this.target.gap = progress === null ? 96 : 96 - 84 * progress;
+    this.progress = progress;
+    this.aim();
     this.targetSpeed = progress === null || this.still.matches ? 0 : 0.5;
     this.wake();
+  }
+
+  /** Чем больше загружено, тем ближе линии друг к другу по всей длине. */
+  private aim() {
+    const done = this.progress ?? 0;
+    this.target.gap = GAP * (1 - (1 - GAP_LEFT) * done);
+    this.target.bend = BEND * (1 - (1 - BEND_LEFT) * done);
   }
 
   /** Короткий рывок к звезде: игра запускается. */
@@ -220,13 +260,36 @@ export class Scene {
   }
 
   private resize() {
-    const ratio = window.devicePixelRatio || 1;
+    const ratio = this.ratio;
     this.width = this.canvas.clientWidth;
     this.height = this.canvas.clientHeight;
     this.canvas.width = Math.round(this.width * ratio);
     this.canvas.height = Math.round(this.height * ratio);
     this.ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    // Новый размер очищает холст. Рисуем сразу, иначе при растягивании окна фон мигал бы.
+    if (!this.intro) this.draw(Infinity);
     this.wake();
+  }
+
+  /** Точек холста на точку окна. Выше двойной чёткости разницы не видно, а работы вчетверо больше. */
+  private get ratio() {
+    return Math.min(window.devicePixelRatio || 1, this.lite ? 1 : 2);
+  }
+
+  /** Считает медленные кадры. Если их большинство, навсегда (до перезапуска) включает лёгкий режим: 30 кадров в секунду,
+   *  обычная чёткость, вдвое меньше звёзд, стекло без размытия (`:root.lite` в base.css). */
+  private watchSpeed(gap: number) {
+    if (this.lite || gap <= 0 || gap > 400) return; // длинный перерыв — это покой или свёрнутое окно
+    const { watched } = this;
+    watched.frames++;
+    if (gap > SLOW_FRAME) watched.slow++;
+    if (watched.frames < WATCH_FRAMES) return;
+    if (watched.slow > WATCH_FRAMES * 0.6) {
+      this.lite = true;
+      document.documentElement.classList.add("lite");
+      this.resize();
+    }
+    watched.frames = watched.slow = 0;
   }
 
   private wake() {
@@ -238,7 +301,10 @@ export class Scene {
 
   private tick = (now: number) => {
     this.frame = 0;
+    // Небольшой запас: кадры приходят не точно по часам.
+    if (this.lite && now - this.last < LITE_FRAME - 4) return this.wake();
     const dt = Math.min(0.05, Math.max(0, (now - this.last) / 1000));
+    if (this.flowing) this.watchSpeed(now - this.last);
     this.last = now;
 
     let moving = false;
@@ -290,7 +356,9 @@ export class Scene {
     this.travel += (this.speed + this.boost + (drifting ? DRIFT : 0)) * dt;
 
     this.draw(head);
+    this.flowing = active;
     if (active) this.wake();
+    else if (this.skyDraft) this.timer = window.setTimeout(() => this.wake(), SETTLE_MS);
     else if (drifting) this.timer = window.setTimeout(() => this.wake(), 1000 / DRIFT_FPS);
   };
 
@@ -313,19 +381,28 @@ export class Scene {
       ctx.fillRect(0, 0, w, h);
     }
     if (view.lines > 0.01) {
+      if (!this.intro) this.drawTraces(colors);
       this.drawBranch(colors.accent, -1, head);
       this.drawBranch(colors.ink, 1, head);
     }
   }
 
-  /** Небо меняется только вместе с цветами, размером окна или точкой схода, поэтому хранится готовым. */
+  /** Небо меняется только вместе с цветами, размером окна или точкой схода, поэтому хранится готовым.
+   *  Пока оно меняется каждый кадр (рассвет, растягивание окна), рисуется вчетверо меньше точек. */
   private drawSky(colors: Tokens) {
     const { width: w, height: h, level } = this;
     const [fx, fy] = [w * 0.9, this.view.axis || h / 2];
     const key = [w, h, Math.round(fy), level.toFixed(3), colors.bg, colors.accent, colors.ink].join();
-    if (key === this.skyKey) return;
-    this.skyKey = key;
-    const ratio = window.devicePixelRatio || 1;
+    const now = performance.now();
+    if (key === this.skyKey) {
+      if (!this.skyDraft || now - this.skyChanged < SETTLE_MS) return;
+      this.skyDraft = false;
+    } else {
+      this.skyDraft = this.skyKey !== "";
+      this.skyKey = key;
+      this.skyChanged = now;
+    }
+    const ratio = this.ratio * (this.skyDraft ? DRAFT : 1);
     this.sky.width = Math.round(w * ratio);
     this.sky.height = Math.round(h * ratio);
     const ctx = this.sky.getContext("2d")!;
@@ -384,13 +461,12 @@ export class Scene {
     return this.height * (1 - base - swing * wave);
   }
 
-  private drawHills(ctx: CanvasRenderingContext2D, colors: Tokens, sunX: number) {
-    const { width: w, height: h, level } = this;
-    const shadow = mix(colors.bg, "#000000", 0.45);
+  private hillPaths(): Path2D[] {
+    const { width: w, height: h } = this;
+    const key = `${w}x${h}`;
+    if (this.hills.key === key) return this.hills.paths;
     const next = random(5);
-    RIDGES.forEach((_, i) => {
-      // Дальние гряды растворены в дымке цвета зари, ближняя почти чёрная
-      const haze = [0.3, 0.14, 0.03][i] * (0.75 + 0.45 * level);
+    const paths = RIDGES.map((_, i) => {
       const path = new Path2D();
       path.moveTo(0, h);
       for (let x = 0; x <= w + 4; x += 4) path.lineTo(x, this.ridge(i, x));
@@ -410,6 +486,18 @@ export class Scene {
           path.closePath();
         }
       }
+      return path;
+    });
+    this.hills = { key, paths };
+    return paths;
+  }
+
+  private drawHills(ctx: CanvasRenderingContext2D, colors: Tokens, sunX: number) {
+    const { height: h, width: w, level } = this;
+    const shadow = mix(colors.bg, "#000000", 0.45);
+    this.hillPaths().forEach((path, i) => {
+      // Дальние гряды растворены в дымке цвета зари, ближняя почти чёрная
+      const haze = [0.3, 0.14, 0.03][i] * (0.75 + 0.45 * level);
       const top = h * (1 - RIDGES[i].base - RIDGES[i].swing);
       const fill = ctx.createLinearGradient(0, top, 0, h);
       fill.addColorStop(0, mix(shadow, colors.accent, haze));
@@ -430,25 +518,41 @@ export class Scene {
     const { x: fx, y: fy } = this.focus;
     const reach = Math.hypot(w, h) * 1.05;
     const rush = this.speed + this.boost;
-    for (const star of this.stars) {
+    const hidden = (x: number, y: number) => y > this.ridge(0, x); // за холмами звёзд не видно
+    for (let i = this.lite ? 1 : 0; i < this.stars.length; i += this.lite ? 2 : 1) {
+      const star = this.stars[i];
       const at = (star.start + this.travel * 0.22 * star.near) % 1;
       const r = at ** 1.4 * reach;
       const [cos, sin] = [Math.cos(star.angle), Math.sin(star.angle)];
       const x = fx + cos * r - look.x * 26 * star.near;
       const y = fy + sin * r - look.y * 26 * star.near;
-      if (x < 0 || y < 0 || x > w || y > this.ridge(0, x)) continue; // за холмами звёзд не видно
       const size = 0.5 + 1.1 * star.near;
+      // Звезда ушла, только когда за край ушёл и конец её хвоста: так она улетает за рамку, а не гаснет на ней.
+      const tail = rush > 0.15 ? Math.min(r, rush * star.near * (10 + r * 0.11)) : 0;
+      const [endX, endY] = [x - cos * tail, y - sin * tail];
+      if (Math.max(x, endX) < -size || Math.max(y, endY) < -size || Math.min(x, endX) > w + size) continue;
+      if (hidden(endX, endY)) continue;
       // Появляются из глубины постепенно и гаснут у края
       ctx.globalAlpha = Math.min(1, at * 6, (1 - at) * 8) * (0.25 + 0.65 * star.near);
       ctx.fillStyle = ctx.strokeStyle = star.accent ? colors.accent : colors.ink;
-      if (rush > 0.15) {
-        const tail = Math.min(r, rush * star.near * (10 + r * 0.11));
+      if (tail) {
+        // Голова уже за холмом: рисуем хвост до его края, край ищем делением пополам.
+        let [from, to] = [0, 1];
+        if (hidden(x, y)) {
+          for (let step = 0; step < 6; step++) {
+            const middle = (from + to) / 2;
+            if (hidden(endX + (x - endX) * middle, endY + (y - endY) * middle)) to = middle;
+            else from = middle;
+          }
+          to = from;
+        }
         ctx.lineWidth = Math.min(2, size);
         ctx.beginPath();
-        ctx.moveTo(x, y);
-        ctx.lineTo(x - cos * tail, y - sin * tail);
+        ctx.moveTo(endX, endY);
+        ctx.lineTo(endX + (x - endX) * to, endY + (y - endY) * to);
         ctx.stroke();
       } else {
+        ctx.globalAlpha *= Math.min(1, (this.ridge(0, x) - y) / 12); // заходит за холм плавно
         ctx.beginPath();
         ctx.arc(x, y, size * 0.8, 0, Math.PI * 2);
         ctx.fill();
@@ -479,22 +583,57 @@ export class Scene {
     }
   }
 
-  private drawBranch(color: string, side: 1 | -1, head: number) {
-    const { ctx, width: w, height: h, view } = this;
+  /** Следы видны, только пока сцена летит. Все идут с одной скоростью сближения, поэтому круг замыкается незаметно. */
+  private drawTraces(colors: Tokens) {
+    const { ctx, view } = this;
+    const strength = Math.min(1, (this.speed + this.boost) / 0.4) * view.lines;
+    if (strength < 0.02) return;
+    ctx.lineWidth = 1.25;
+    for (let i = 0; i < TRACES; i++) {
+      const age = (this.travel + i) % TRACES;
+      const alpha = Math.min(1, age, (TRACES - age) * 0.8) * 0.42 * strength;
+      if (alpha < 0.01) continue;
+      const scale = 1 + TRACE_SPREAD * 2 ** -age;
+      for (const side of [-1, 1] as const) {
+        const path = this.branch(side, Infinity, scale);
+        if (!path) continue;
+        ctx.strokeStyle = this.fade(side < 0 ? colors.accent : colors.ink);
+        ctx.globalAlpha = alpha;
+        ctx.stroke(path);
+      }
+    }
+  }
+
+  /** Ветвь гиперболы; `scale` отодвигает её от оси во столько раз. */
+  private branch(side: 1 | -1, head: number, scale = 1): Path2D | null {
+    const { width: w, height: h, view } = this;
+    const [bend, gap] = [view.bend * scale, view.gap * scale];
     const end = Math.min(head, w - view.x0 + 20);
-    const start = view.bend / (Math.max(view.axis, h - view.axis) + 40);
-    if (end <= start) return;
+    const start = bend / (Math.max(view.axis, h - view.axis) + 40);
+    if (end <= start) return null;
     const path = new Path2D();
     // Шаг растёт вместе с x: у вертикального участка точки нужны чаще.
     for (let u = start; ; u = Math.min(end, u * 1.06)) {
-      path.lineTo(view.x0 + u, view.axis + side * (view.gap / 2 + view.bend / u));
+      path.lineTo(view.x0 + u, view.axis + side * (gap / 2 + bend / u));
       if (u >= end) break;
     }
-    // Издалека линия едва видна, у звезды светится.
+    return path;
+  }
+
+  /** Издалека линия едва видна, у звезды светится. */
+  private fade(color: string): CanvasGradient {
+    const { ctx, width: w, view } = this;
     const fade = ctx.createLinearGradient(view.x0, 0, view.x0 + (w - view.x0) * 0.8, 0);
     fade.addColorStop(0, color + "55");
     fade.addColorStop(1, color);
-    ctx.strokeStyle = fade;
+    return fade;
+  }
+
+  private drawBranch(color: string, side: 1 | -1, head: number) {
+    const { ctx, view } = this;
+    const path = this.branch(side, head);
+    if (!path) return;
+    ctx.strokeStyle = this.fade(color);
     ctx.lineJoin = "round";
     for (const [lineWidth, alpha] of [[6, 0.1], [2, 1]]) {
       ctx.lineWidth = lineWidth;

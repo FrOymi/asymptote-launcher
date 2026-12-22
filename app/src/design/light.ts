@@ -13,6 +13,8 @@ const TURN_OFF_MS = 950;
 type Listener = (tokens: Tokens, level: number) => void;
 
 let theme: Theme;
+/** Готовые палитры темы: во время перехода они нужны каждый кадр, а меняются только вместе с темой. */
+let ends: { off: Tokens; on: Tokens };
 let level = 0;
 let frame = 0;
 const listeners = new Set<Listener>();
@@ -29,8 +31,7 @@ function warm(color: string, t: number): string {
 }
 
 function tokensAt(t: number): Tokens {
-  const off = derive(theme.offline);
-  const on = derive(theme.online);
+  const { off, on } = ends;
   // На полпути фон обязан сравняться с текстом. Чтобы текст пропал лишь на мгновение, он меняется быстрее фона.
   const swap = window01(t, 0.4, 0.62);
   const quick = new Set<keyof Tokens>(["ink", "muted", "on-accent", "danger"]);
@@ -51,6 +52,7 @@ function apply() {
 
 export function setTheme(next: Theme) {
   theme = next;
+  ends = { off: derive(theme.offline), on: derive(theme.online) };
   apply();
 }
 

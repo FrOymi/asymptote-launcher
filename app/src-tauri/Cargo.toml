@@ -31,5 +31,5 @@ keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 [profile.release]
 codegen-units = 1
 lto = true
-opt-level = "s"
+opt-level = 3
 strip = true

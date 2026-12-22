@@ -11,6 +11,7 @@
 //! * прогресс, отмена, повторные попытки с паузой.
 
 use std::collections::HashSet;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -20,7 +21,7 @@ use futures::stream::{self, StreamExt, TryStreamExt};
 use reqwest::Client;
 use sha1::{Digest, Sha1};
 use tokio::fs::{self, File};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 
 use crate::error::{CoreError, IoContext, Result};
@@ -271,18 +272,25 @@ pub async fn fetch_bytes_with_retry(client: &Client, url: &str, attempts: u32) -
     }
 }
 
+/// Файл читается и хешируется целиком в отдельном потоке: так проверка установки занимает все ядра процессора,
+/// а не одно, и не задерживает остальные задачи.
 pub async fn sha1_of_file(path: &Path) -> Result<String> {
-    let mut file = File::open(path).await.at(path)?;
-    let mut hasher = Sha1::new();
-    let mut buffer = vec![0u8; 64 * 1024];
-    loop {
-        let read = file.read(&mut buffer).await.at(path)?;
-        if read == 0 {
-            break;
+    let path = path.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        let mut file = std::fs::File::open(&path).at(&path)?;
+        let mut hasher = Sha1::new();
+        let mut buffer = vec![0u8; 64 * 1024];
+        loop {
+            let read = file.read(&mut buffer).at(&path)?;
+            if read == 0 {
+                break;
+            }
+            hasher.update(&buffer[..read]);
         }
-        hasher.update(&buffer[..read]);
-    }
-    Ok(hex::encode(hasher.finalize()))
+        Ok(hex::encode(hasher.finalize()))
+    })
+    .await
+    .map_err(|e| CoreError::Io(std::io::Error::other(e)))?
 }
 
 fn part_path(dest: &Path) -> PathBuf {
