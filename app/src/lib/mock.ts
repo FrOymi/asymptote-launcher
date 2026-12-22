@@ -38,8 +38,8 @@ function makeManifest(): Manifest {
 const now = Math.floor(Date.now() / 1000);
 let settings: Settings = {
   mode: "offline", nick: "Fr0ymi", lastTarget: "v:1.21.11", lastPlayed: { "v:1.21.11": now - 90_000, "b:tehno": now - 400_000 },
-  filter: { release: true, snapshot: false, oldBeta: false, oldAlpha: false }, separateFolders: false, maxMemoryMb: null,
-  resolution: null, javaPath: null, jvmArgs: "", afterLaunch: "keep", introAnimation: true, liveBackground: true, theme: null, dataDir: null,
+  filter: { release: true, snapshot: false, oldBeta: false, oldAlpha: false }, maxMemoryMb: null,
+  resolution: null, javaPath: null, jvmArgs: "", afterLaunch: "hide", introAnimation: true, liveBackground: true, theme: null, dataDir: null,
 };
 let installed = ["1.21.11", "1.12.2", "1.7.10"];
 let builds: Build[] = [
@@ -110,7 +110,7 @@ const commands: Record<string, (args: any) => unknown> = {
   bootstrap: async (): Promise<Bootstrap> => ({
     settings, library: { installed, builds }, manifest: makeManifest(), account, running: games,
     dataDir: settings.dataDir ?? "C:\\Users\\Froymi\\AppData\\Local\\AsymptoteLauncher", nonAsciiPath: false, microsoftReady: true,
-    totalMemoryMb: 16384, recommendedMemoryMb: 4096, os: "windows", appVersion: "0.1.0",
+    totalMemoryMb: 16384, recommendedMemoryMb: 4096, os: "windows", appVersion: "0.9.0",
   }),
   refresh_versions: () => makeManifest(),
   library: () => ({ installed, builds }),

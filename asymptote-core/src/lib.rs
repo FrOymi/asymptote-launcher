@@ -14,7 +14,7 @@
 //! let version = core.ensure_installed("1.7.10", noop_progress(), CancellationToken::new()).await?;
 //!
 //! let account = Account::offline("Steve");
-//! let game_dir = core.paths().instance_dir("default");
+//! let game_dir = core.plain_game_dir("1.21.4")?;
 //! let mut game = core
 //!     .launch(&version, &account, &game_dir, &LaunchSettings::default(), std::sync::Arc::new(|line| println!("{}", line.line)))
 //!     .await?;
@@ -34,6 +34,7 @@ pub mod instances;
 pub mod java;
 pub mod launch;
 pub mod mojang;
+mod old_layout;
 pub mod paths;
 pub mod platform;
 pub mod progress;
@@ -366,10 +367,16 @@ impl Core {
         instances::get(&self.paths, id)
     }
 
-    /// Игровая папка обычной версии: своя или общая для всех (настройка «своя папка для каждой версии»).
-    pub fn plain_game_dir(&self, version_id: &str, separate: bool) -> Result<PathBuf> {
+    /// Игровая папка обычной версии.
+    pub fn plain_game_dir(&self, version_id: &str) -> Result<PathBuf> {
         checked_id(version_id)?;
-        Ok(self.paths.plain_game_dir(version_id, separate))
+        Ok(self.paths.instance_dir(version_id))
+    }
+
+    /// Раскладывает файлы прежних версий лаунчера по папкам версий. Нужно один раз, повторный вызов ничего не меняет.
+    /// `recent` — обычные версии от недавно запущенных к давним, `to_trash` убирает папку в корзину.
+    pub fn separate_folders(&self, recent: &[String], to_trash: impl Fn(&Path) -> std::io::Result<()>) -> Result<()> {
+        old_layout::separate(&self.paths, recent, &self.installed_versions()?, to_trash)
     }
 
     /// Новая сборка со своей папкой. Сама игра ставится отдельно (`ensure_installed`).

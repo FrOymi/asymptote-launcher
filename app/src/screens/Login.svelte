@@ -68,21 +68,21 @@
       <button class="btn" onclick={() => app.closeLogin()}>Закрыть</button>
     </div>
   {:else if step === "ask"}
-    <p>Microsoft просит войти в аккаунт заново. Без этого не получится зайти на серверы, а в офлайн-режиме можно играть и так.</p>
+    <p>Microsoft просит войти заново.</p>
     <div class="actions">
       <button class="btn solid" onclick={withWindow}>Войти</button>
       <button class="btn" onclick={() => app.closeLogin()}>Позже</button>
     </div>
   {:else if step === "window"}
-    <p>Войдите на странице Microsoft в открывшемся окне. Оно закроется само, а лаунчер продолжит.</p>
+    <p>Войдите в окне Microsoft.</p>
     <div class="actions">
       <button class="btn" onclick={() => app.closeLogin()}>Отменить</button>
       <button class="link" onclick={withCode}>Не получается? Войти по коду</button>
     </div>
   {:else if code}
-    <p>Введите этот код на странице Microsoft. Её можно открыть и на телефоне.</p>
+    <p>Введите этот код на странице Microsoft.</p>
     <p class="code selectable">{code.userCode}</p>
-    {#if opened}<p class="muted">Код скопирован, страница открыта в браузере. Когда подтвердите вход, лаунчер продолжит сам.</p>{/if}
+    {#if opened}<p class="muted">Код скопирован, вставьте его в браузере.</p>{/if}
     <div class="actions">
       <button class="btn solid" onclick={open}>{opened ? "Открыть ещё раз" : "Скопировать и открыть страницу"}</button>
       <button class="btn" onclick={() => app.closeLogin()}>Отменить</button>

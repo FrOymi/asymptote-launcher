@@ -7,17 +7,14 @@
   const usedBy = $derived(app.builds.filter((b) => !entry.build && b.versionId === entry.versionId));
 </script>
 
-<Modal title={entry.build ? "Удалить сборку?" : "Удалить версию?"} {onclose}>
+<Modal title={entry.build ? "Удалить сборку?" : `Удалить ${entry.title}?`} {onclose}>
   {#if entry.build}
-    <p>Папка «{entry.title}» вместе с мирами, модами и настройками переместится в корзину. Оттуда её можно вернуть.</p>
+    <p>«{entry.title}» уйдёт в корзину вместе с мирами и модами.</p>
   {:else}
-    <p>Файлы {entry.title} удалятся с диска. Миры и настройки останутся, а версию можно скачать снова.</p>
     {#if usedBy.length}
-      <p>На ней работают сборки: {usedBy.map((b) => b.name).join(", ")}. При следующем запуске они скачают её заново.</p>
+      <p>На ней работают сборки: {usedBy.map((b) => b.name).join(", ")}.</p>
     {/if}
-    {#if app.settings.separateFolders}
-      <Check bind:checked={withWorlds}>Переместить в корзину и миры этой версии</Check>
-    {/if}
+    <Check bind:checked={withWorlds}>Переместить в корзину и миры этой версии</Check>
   {/if}
   <div class="actions">
     <button class="btn warn" onclick={() => (void app.remove(entry, withWorlds), onclose())}>Удалить</button>

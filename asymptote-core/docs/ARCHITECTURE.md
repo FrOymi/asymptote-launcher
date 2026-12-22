@@ -41,6 +41,7 @@
 | `auth/mod.rs` | `Account` и офлайн-аккаунт. |
 | `auth/microsoft.rs` | Вход через Microsoft: окно или короткий код → Xbox Live → XSTS → Minecraft → профиль. |
 | `instances.rs` | Сборки: создание, список, переименование. |
+| `old_layout.rs` | Переезд со старого устройства папок (`instances/default`, `games/`) на папку для каждой версии. |
 | `store.rs` | Чтение и надёжная запись небольших JSON-файлов. |
 | `launch/log4j.rs` | Превращает XML-вывод log4j в обычные строки лога. |
 | `launch/mod.rs` | `build_command`: classpath, переменные `${...}`, аргументы по правилам. |

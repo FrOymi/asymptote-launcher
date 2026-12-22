@@ -92,13 +92,8 @@
   <form onsubmit={(e) => (e.preventDefault(), chosen && void app.add(chosen, name))}>
     {#if version}
       <h1 class="chosen">{version.id}</h1>
-      <label class="muted" for="name">Название сборки, если нужна отдельная</label>
-      <input id="name" class="input" bind:value={name} maxlength="40" placeholder="Без названия" autocomplete="off" />
-      <p class="small muted">
-        {name.trim()
-          ? "Появится сборка со своими мирами, модами и настройками. Одинаковых версий с разными названиями может быть сколько угодно."
-          : "Без названия добавится обычная версия."}
-      </p>
+      <label class="muted" for="name">Название сборки</label>
+      <input id="name" class="input" bind:value={name} maxlength="40" placeholder="Необязательно" autocomplete="off" />
       <button class="btn solid">{name.trim() ? "Создать сборку" : installed ? "Перейти к версии" : "Скачать"}</button>
     {:else}
       <p class="muted">Выберите версию в списке.</p>

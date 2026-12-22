@@ -18,7 +18,7 @@ cargo run --example launch -- 1.7.10 Steve   # установить (если н
 ```rust
 let core = Core::new(LauncherPaths::default_location()?)?;
 let version = core.ensure_installed("1.7.10", noop_progress(), CancellationToken::new()).await?;
-let game = core.launch(&version, &Account::offline("Steve"), &core.paths().instance_dir("default"),
+let game = core.launch(&version, &Account::offline("Steve"), &core.plain_game_dir("1.21.4")?,
                        &LaunchSettings::default(), Arc::new(|l| println!("{}", l.line))).await?;
 ```
 

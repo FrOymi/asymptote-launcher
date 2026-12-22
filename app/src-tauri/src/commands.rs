@@ -18,7 +18,7 @@ use crate::error::{AppError, AppResult};
 use crate::folders;
 use crate::login_window;
 use crate::settings::{recommended_memory, AfterLaunch, Mode, Settings};
-use crate::state::{lock, AppState, PendingLogin, Running, REPAIR_JOB};
+use crate::state::{lock, AppState, PendingLogin, REPAIR_JOB};
 
 // ---- что можно запустить ----
 
@@ -41,9 +41,7 @@ impl Target {
     fn resolve(&self, state: &AppState) -> AppResult<(String, PathBuf, Option<u32>)> {
         let core = state.core();
         Ok(match self {
-            Self::Version(id) => {
-                (id.clone(), core.plain_game_dir(id, state.settings().separate_folders)?, None)
-            }
+            Self::Version(id) => (id.clone(), core.plain_game_dir(id)?, None),
             Self::Build(id) => {
                 let build = core.instance(id)?;
                 (build.version_id, core.paths().instance_dir(&build.id), build.max_memory_mb)
@@ -147,7 +145,7 @@ fn read_library(state: &AppState) -> AppResult<Library> {
 #[tauri::command(async)]
 pub fn bootstrap(state: State<'_, AppState>) -> AppResult<Bootstrap> {
     let core = state.core();
-    let running = lock(&state.running).iter().map(|(id, game)| RunningGame { game_id: *id, target: game.target.clone() }).collect();
+    let running = lock(&state.running).iter().map(|(id, target)| RunningGame { game_id: *id, target: target.clone() }).collect();
     Ok(Bootstrap {
         settings: state.settings(),
         library: read_library(&state)?,
@@ -202,8 +200,8 @@ pub struct PlayResult {
 pub async fn play(app: AppHandle, state: State<'_, AppState>, target: String) -> AppResult<PlayResult> {
     let what = Target::parse(&target)?;
     let job = Job::start(&state, &target)?;
-    let (version_id, ..) = what.resolve(&state)?;
-    if lock(&state.running).values().any(|game| game.target == target) {
+    let (version_id, game_dir, build_memory) = what.resolve(&state)?;
+    if lock(&state.running).values().any(|running| *running == target) {
         return Err(AppError::busy("already running"));
     }
     let core = state.core();
@@ -213,13 +211,11 @@ pub async fn play(app: AppHandle, state: State<'_, AppState>, target: String) ->
         return Err(CoreError::Cancelled.into());
     }
 
-    // Папку выбираем только сейчас: пока версия качалась, настройку «своя папка» могли переключить.
-    let (_, game_dir, build_memory) = what.resolve(&state)?;
     let settings = state.settings();
     let launch = settings.launch_settings(build_memory, state.total_memory_mb);
     let on_event: GameEventCallback = {
-        let (app, game) = (app.clone(), Running { target: target.clone(), game_dir: game_dir.clone() });
-        Arc::new(move |event| on_game_event(&app, &game, event))
+        let (app, target) = (app.clone(), target.clone());
+        Arc::new(move |event| on_game_event(&app, &target, event))
     };
     let game_id = state.games.start(&core, &version, &account, &game_dir, &launch, on_event).await?;
 
@@ -230,13 +226,13 @@ pub async fn play(app: AppHandle, state: State<'_, AppState>, target: String) ->
     Ok(PlayResult { game_id, disconnected })
 }
 
-fn on_game_event(app: &AppHandle, game: &Running, event: GameEvent) {
+fn on_game_event(app: &AppHandle, target: &str, event: GameEvent) {
     let state = app.state::<AppState>();
     let hide = state.settings().after_launch == AfterLaunch::Hide;
     let window = app.get_webview_window("main");
     match &event {
         GameEvent::Started { game_id, .. } => {
-            lock(&state.running).insert(*game_id, game.clone());
+            lock(&state.running).insert(*game_id, target.to_string());
         }
         // Прячемся, только когда игру уже видно: до этого лаунчер показывает, что запуск идёт.
         GameEvent::WindowShown { .. } => {
@@ -257,7 +253,7 @@ fn on_game_event(app: &AppHandle, game: &Running, event: GameEvent) {
         }
         GameEvent::Log { .. } => {}
     }
-    let _ = app.emit("game", TargetGameEvent { target: game.target.clone(), event });
+    let _ = app.emit("game", TargetGameEvent { target: target.to_string(), event });
 }
 
 /// Поставить, ничего не запуская; `repair` — проверить каждый файл.
@@ -296,12 +292,12 @@ fn version_is_running(state: &AppState, version_id: &str) -> AppResult<bool> {
 }
 
 fn target_is_busy(state: &AppState, target: &str) -> bool {
-    lock(&state.jobs).contains_key(target) || lock(&state.running).values().any(|game| game.target == target)
+    lock(&state.jobs).contains_key(target) || lock(&state.running).values().any(|running| running == target)
 }
 
 // ---- удаление и сборки ----
 
-/// `with_worlds` относится только к отдельной папке версии: общую папку (`default`) не удаляем никогда.
+/// `with_worlds` — вместе с игровой папкой (миры, моды, настройки): она уходит в корзину.
 #[tauri::command]
 pub async fn delete_version(state: State<'_, AppState>, id: String, with_worlds: bool) -> AppResult<()> {
     if version_is_running(&state, &id)? || !lock(&state.jobs).is_empty() {
@@ -310,7 +306,7 @@ pub async fn delete_version(state: State<'_, AppState>, id: String, with_worlds:
     let core = state.core();
     core.delete_version(&id).await?;
     if with_worlds {
-        move_to_trash(core.paths().version_game_dir(&id)).await?;
+        move_to_trash(core.plain_game_dir(&id)?).await?;
     }
     Ok(())
 }
@@ -364,13 +360,7 @@ pub async fn repair_launcher(app: AppHandle, state: State<'_, AppState>) -> AppR
 #[tauri::command(async)]
 pub fn open_folder(app: AppHandle, state: State<'_, AppState>, target: Option<String>) -> AppResult<()> {
     let dir = match target {
-        Some(target) => {
-            let running = lock(&state.running).values().find(|game| game.target == target).map(|game| game.game_dir.clone());
-            match running {
-                Some(dir) => dir,
-                None => Target::parse(&target)?.resolve(&state)?.1,
-            }
-        }
+        Some(target) => Target::parse(&target)?.resolve(&state)?.1,
         None => state.core().paths().root().to_path_buf(),
     };
     std::fs::create_dir_all(&dir)?;

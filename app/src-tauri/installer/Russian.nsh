@@ -26,3 +26,14 @@ LangString webview2Downloading ${LANG_RUSSIAN} "Загрузка WebView2..."
 LangString webview2InstallError ${LANG_RUSSIAN} "Ошибка: Не удалось установить WebView2, код выхода: $Webview2InstallExitCode"
 LangString webview2InstallSuccess ${LANG_RUSSIAN} "WebView2 успешно установлен"
 LangString deleteAppData ${LANG_RUSSIAN} "Удалить и миры, моды, настройки (миры и моды уйдут в корзину)"
+
+; Удаляя лаунчер, обычно хотят убрать всё, поэтому галочка про миры стоит сразу; её видно, и её можно снять.
+; Здесь, а не в hooks.nsh: тот файл подключается раньше, чем объявлены эти переменные.
+; Без окна (/S), при обновлении и при удалении перед переустановкой ($EXEDIR = $INSTDIR) миры сами не удаляются.
+Function un.CheckWorlds
+  ${If} $PassiveMode <> 1
+  ${AndIf} $UpdateMode <> 1
+  ${AndIf} $EXEDIR != $INSTDIR
+    StrCpy $DeleteAppDataCheckboxState 1
+  ${EndIf}
+FunctionEnd

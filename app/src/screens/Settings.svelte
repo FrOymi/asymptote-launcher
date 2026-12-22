@@ -34,14 +34,6 @@
     </div>
 
     <div class="field">
-      <h2>Папки версий</h2>
-      <Check bind:checked={app.settings.separateFolders} onchange={save}>
-        Своя папка для каждой версии
-        <span class="note">Миры, моды и настройки версий не смешиваются. Созданные миры не переезжают: общие ждут в общей папке, отдельные в папке своей версии, и увидеть их снова можно, переключив настройку обратно. У сборок своя папка есть всегда.</span>
-      </Check>
-    </div>
-
-    <div class="field">
       <h2>Окно игры</h2>
       <Check bind:checked={customSize} onchange={saveSize}>Задать размер окна</Check>
       {#if customSize}
@@ -83,12 +75,12 @@
         <button class="btn" onclick={() => app.openFolder(null)}>Открыть</button>
         {#if s.dataDir}<button class="link" disabled={busy} onclick={() => app.changeDataDir(true)}>Вернуть стандартную</button>{/if}
       </div>
-      <p class="small muted">Если в выбранной папке уже есть файлы, лаунчер заведёт в ней свою. Скачанные версии и миры не переезжают: они останутся в прежней папке, и к ней можно вернуться.</p>
+      <p class="small muted">Миры и версии останутся в старой папке.</p>
     </div>
 
     <div class="field">
       <h2>Починка</h2>
-      <p>Проверит файлы всех установленных версий и Java, скачает испорченное заново и уберёт временные файлы. Миры и сборки не изменятся.</p>
+      <p>Если игра не запускается, попробуйте это.</p>
       <div class="pair">
         {#if repair}
           <span class="percent">Проверяем файлы</span>
@@ -104,7 +96,7 @@
       <Check bind:checked={app.settings.introAnimation} onchange={save}>Показывать заставку при запуске</Check>
       <Check bind:checked={app.settings.liveBackground} onchange={save}>
         Движение звёзд на фоне
-        <span class="note">Выключите, если лаунчер тормозит. Во время игры звёзды замирают сами, только по линиям тихо течёт свет.</span>
+        <span class="note">Выключите, если лаунчер тормозит.</span>
       </Check>
     </div>
   </div>
@@ -118,13 +110,13 @@
     <h1>Аккаунт</h1>
     <div class="field">
       {#if app.account}
-        <p>Вы вошли как <strong>{app.account.name}</strong>. Аккаунт сохраняется и в офлайн-режиме, а при запуске лаунчер сам включает онлайн.</p>
+        <p>Вы вошли как <strong>{app.account.name}</strong>.</p>
         <div class="pair">
           <button class="btn" onclick={() => app.openLogin(false)}>Войти в другой аккаунт</button>
           <button class="btn" onclick={() => app.logout()}>Выйти</button>
         </div>
       {:else}
-        <p>Аккаунт Microsoft нужен для онлайн-режима. В офлайне достаточно ника. После входа отсюда режим не изменится, онлайн включается переключателем внизу слева.</p>
+        <p>Аккаунт нужен для игры онлайн.</p>
         <div><button class="btn" onclick={() => app.openLogin(false)}>Войти через Microsoft</button></div>
       {/if}
     </div>

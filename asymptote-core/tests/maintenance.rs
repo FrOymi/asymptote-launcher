@@ -46,16 +46,12 @@ async fn deleted_sounds_are_restored_before_launch() {
 }
 
 #[tokio::test]
-async fn switching_separate_folders_never_touches_worlds() {
+async fn every_version_has_its_own_folder() {
     let root = tempfile::tempdir().unwrap();
     let core = asymptote_core::Core::new(asymptote_core::LauncherPaths::new(root.path())).unwrap();
-    let shared = core.plain_game_dir("1.21.4", false).unwrap();
-    let own = core.plain_game_dir("1.21.4", true).unwrap();
-    assert_ne!(shared, own);
-    assert_eq!(shared, core.plain_game_dir("1.7.10", false).unwrap(), "the common folder is common");
-    assert_ne!(own, core.plain_game_dir("1.7.10", true).unwrap());
+    assert_ne!(core.plain_game_dir("1.21.4").unwrap(), core.plain_game_dir("1.7.10").unwrap());
     for bad in ["..", "../instances", "", "C:"] {
-        assert!(matches!(core.plain_game_dir(bad, true), Err(CoreError::InvalidName(_))), "{bad}");
+        assert!(matches!(core.plain_game_dir(bad), Err(CoreError::InvalidName(_))), "{bad}");
     }
 }
 
@@ -70,29 +66,31 @@ async fn old_versions_keep_worlds_in_the_game_folder() {
     let (account, settings) = (Account::offline("Steve"), LaunchSettings::default());
 
     let mut homes = Vec::new();
-    for separate in [false, true, false] {
-        let dir = core.plain_game_dir("old-wrapper", separate).unwrap();
+    let build = core.create_instance("Другая", "old-wrapper").unwrap();
+    let dirs = [core.plain_game_dir("old-wrapper").unwrap(), core.paths().instance_dir(&build.id)];
+    for n in [0, 1, 0] {
+        let dir = dirs[n].clone();
         let command = core.prepare_launch(&version, &account, &dir, &settings).await.unwrap();
         let home = command.env.iter().find(|(name, _)| name == "APPDATA").unwrap().1.clone();
-        std::fs::create_dir_all(home.join(".minecraft").join("saves").join(format!("World {separate}"))).unwrap();
+        std::fs::create_dir_all(home.join(".minecraft").join("saves").join(format!("World {n}"))).unwrap();
         homes.push(home);
     }
     assert_eq!(homes[0], homes[2]);
     assert_ne!(homes[0], homes[1], "both folders may be in use at the same time");
-    for separate in [false, true] {
-        let saves = core.plain_game_dir("old-wrapper", separate).unwrap().join("saves");
-        assert!(saves.join(format!("World {separate}")).is_dir());
+    for (n, dir) in dirs.iter().enumerate() {
+        let saves = dir.join("saves");
+        assert!(saves.join(format!("World {n}")).is_dir());
         assert_eq!(std::fs::read_dir(&saves).unwrap().count(), 1);
     }
 
     // Удаление версии убирает ссылки, но не то, на что они указывают.
     core.delete_version("old-wrapper").await.unwrap();
     assert!(!homes[0].exists());
-    assert!(core.plain_game_dir("old-wrapper", false).unwrap().join("saves").join("World false").is_dir());
+    assert!(dirs[0].join("saves").join("World 0").is_dir());
 
     // Современным версиям окружение не меняем.
     let modern = core.install_version("legacy-ok", noop_progress(), CancellationToken::new()).await.unwrap();
-    let dir = core.plain_game_dir("legacy-ok", false).unwrap();
+    let dir = core.plain_game_dir("legacy-ok").unwrap();
     assert!(core.prepare_launch(&modern, &account, &dir, &settings).await.unwrap().env.is_empty());
 }
 
@@ -102,7 +100,7 @@ async fn deleting_a_version_keeps_worlds_and_rejects_paths() {
     let root = tempfile::tempdir().unwrap();
     let core = fake.core(root.path());
     core.install_version("legacy-ok", noop_progress(), CancellationToken::new()).await.unwrap();
-    let world = core.paths().version_game_dir("legacy-ok").join("saves");
+    let world = core.plain_game_dir("legacy-ok").unwrap().join("saves");
     std::fs::create_dir_all(&world).unwrap();
 
     core.delete_version("legacy-ok").await.unwrap();

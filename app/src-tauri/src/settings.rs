@@ -64,7 +64,6 @@ pub struct Settings {
     pub last_played: HashMap<String, u64>,
     pub filter: VersionFilter,
 
-    pub separate_folders: bool,
     /// `None` — столько, сколько советует лаунчер.
     pub max_memory_mb: Option<u32>,
     pub resolution: Option<Resolution>,
@@ -90,12 +89,11 @@ impl Default for Settings {
             last_target: None,
             last_played: HashMap::new(),
             filter: VersionFilter::default(),
-            separate_folders: false,
             max_memory_mb: None,
             resolution: None,
             java_path: None,
             jvm_args: String::new(),
-            after_launch: AfterLaunch::Keep,
+            after_launch: AfterLaunch::Hide,
             intro_animation: true,
             live_background: true,
             theme: None,
@@ -105,6 +103,13 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// Обычные версии от недавно запущенных к давним.
+    pub fn recent_versions(&self) -> Vec<String> {
+        let mut played: Vec<_> = self.last_played.iter().filter_map(|(key, time)| Some((*time, key.strip_prefix("v:")?))).collect();
+        played.sort_unstable_by(|a, b| b.cmp(a));
+        played.into_iter().map(|(_, id)| id.to_string()).collect()
+    }
+
     /// Настройки запуска для ядра. `build_memory` — память конкретной сборки, если она задана.
     pub fn launch_settings(&self, build_memory: Option<u32>, total_memory_mb: u32) -> LaunchSettings {
         LaunchSettings {
@@ -156,6 +161,12 @@ mod tests {
     }
 
     #[test]
+    fn recent_versions_go_first_and_builds_do_not_count() {
+        let last_played = [("v:1.8", 5), ("b:magic", 99), ("v:1.21.4", 10)].map(|(key, time)| (key.to_string(), time)).into();
+        assert_eq!(Settings { last_played, ..Settings::default() }.recent_versions(), ["1.21.4", "1.8"]);
+    }
+
+    #[test]
     fn memory_priority_is_build_then_settings_then_recommended() {
         let mut settings = Settings::default();
         assert_eq!(settings.launch_settings(None, 16384).max_memory_mb, Some(4096));
@@ -173,6 +184,7 @@ mod tests {
         let settings: Settings = read_json(&path).unwrap().unwrap();
         assert_eq!(settings.nick, "Steve");
         assert!(settings.intro_animation);
+        assert_eq!(settings.after_launch, AfterLaunch::Hide);
         std::fs::remove_file(path).unwrap();
     }
 }

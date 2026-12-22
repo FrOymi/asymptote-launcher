@@ -1,6 +1,6 @@
 [package]
 name = "asymptote-core"
-version = "0.1.0"
+version = "0.9.0"
 edition = "2021"
 description = "Ядро Asymptote Launcher: установка и запуск Minecraft"
 
@@ -21,6 +21,8 @@ getrandom = "0.2"
 thiserror = "2"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 dirs = "5"
+# Узнать версию мира из level.dat (src/old_layout.rs)
+flate2 = "1"
 regex = "1"
 tracing = "0.1"
 

@@ -408,7 +408,6 @@ class App {
   // ---- папки ----
 
   async openFolder(target: string | null) {
-    await this.saveNow(); // от настройки «своя папка» зависит, что открывать
     await this.attempt(() => api.openFolder(target));
   }
 

@@ -10,13 +10,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, IoContext, Result};
+use crate::mojang::manifest::VersionManifest;
 use crate::mojang::resolve::checked_file_name;
+use crate::old_layout::SHARED;
 use crate::paths::LauncherPaths;
 use crate::store;
 
 const DESCRIPTION_FILE: &str = "asymptote-instance.json";
-/// Общая папка обычных версий — не сборка, занимать это имя нельзя.
-const RESERVED_ID: &str = "default";
 const MAX_NAME_CHARS: usize = 40;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,7 +39,7 @@ fn description(paths: &LauncherPaths, id: &str) -> PathBuf {
     paths.instance_dir(id).join(DESCRIPTION_FILE)
 }
 
-/// Все сборки по порядку создания. Папки без описания (в том числе `default`) пропускаются.
+/// Все сборки по порядку создания. Папки без описания (это обычные версии) пропускаются.
 pub fn list(paths: &LauncherPaths) -> Result<Vec<Instance>> {
     let dir = paths.instances();
     if !dir.exists() {
@@ -55,6 +55,16 @@ pub fn list(paths: &LauncherPaths) -> Result<Vec<Instance>> {
     }
     out.sort_by(|a, b| (a.created_at, &a.id).cmp(&(b.created_at, &b.id)));
     Ok(out)
+}
+
+pub(crate) fn is_build(paths: &LauncherPaths, id: &str) -> bool {
+    description(paths, id).is_file()
+}
+
+/// Имя, которое нужно папке обычной версии. Сборка «25w03a» не должна занять папку снапшота 25w03a.
+fn is_taken_by_version(paths: &LauncherPaths, id: &str) -> bool {
+    let list = std::fs::read(paths.version_list_cache()).ok().and_then(|bytes| serde_json::from_slice::<VersionManifest>(&bytes).ok());
+    id == SHARED || paths.version_dir(id).exists() || list.is_some_and(|list| list.versions.iter().any(|v| v.id.eq_ignore_ascii_case(id)))
 }
 
 pub fn get(paths: &LauncherPaths, id: &str) -> Result<Instance> {
@@ -75,7 +85,7 @@ pub fn create(paths: &LauncherPaths, name: &str, version_id: &str) -> Result<Ins
     let mut n = 1;
     let id = loop {
         let id = if n == 1 { slug.clone() } else { format!("{slug}-{n}") };
-        if id != RESERVED_ID {
+        if !is_taken_by_version(paths, &id) {
             // `create_dir` атомарно занимает имя: две одинаковые сборки не попадут в одну папку.
             match std::fs::create_dir(paths.instance_dir(&id)) {
                 Ok(()) => break id,
@@ -165,6 +175,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let paths = LauncherPaths::new(dir.path());
         assert_ne!(create(&paths, "Default", "1.0").unwrap().id, "default");
+        std::fs::create_dir_all(paths.version_dir("25w03a")).unwrap();
+        assert_eq!(create(&paths, "25w03a", "25w03a").unwrap().id, "25w03a-2");
         assert!(matches!(create(&paths, "  ", "1.0"), Err(CoreError::InvalidName(_))));
         assert!(matches!(create(&paths, "x", "../1"), Err(CoreError::InvalidName(_))));
         assert!(matches!(get(&paths, ".."), Err(CoreError::InvalidName(_))));

@@ -42,7 +42,6 @@ export interface Settings {
   lastTarget: string | null;
   lastPlayed: Record<string, number>;
   filter: Filter;
-  separateFolders: boolean;
   maxMemoryMb: number | null;
   resolution: { width: number; height: number } | null;
   javaPath: string | null;

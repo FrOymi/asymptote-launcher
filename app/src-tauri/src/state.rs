@@ -17,13 +17,6 @@ use crate::settings::{Mode, Settings};
 /// Ключ задачи «починить лаунчер» (остальные ключи — `v:<версия>` и `b:<сборка>`).
 pub const REPAIR_JOB: &str = "launcher";
 
-/// Запущенная игра. Папку помним отдельно: настройку «своя папка» могли переключить, пока игра идёт.
-#[derive(Clone)]
-pub struct Running {
-    pub target: String,
-    pub game_dir: PathBuf,
-}
-
 pub struct AppState {
     /// Меняется целиком, когда пользователь выбирает другую папку.
     core: RwLock<Arc<Core>>,
@@ -33,8 +26,8 @@ pub struct AppState {
     pub games: GameManager,
     /// Идущие загрузки: что ставится → как отменить.
     pub jobs: Mutex<HashMap<String, CancellationToken>>,
-    /// Идущие игры.
-    pub running: Mutex<HashMap<GameId, Running>>,
+    /// Идущие игры и что в них запущено (ключ, как у загрузок).
+    pub running: Mutex<HashMap<GameId, String>>,
     pub accounts: AccountStore,
     pub session: tokio::sync::Mutex<Option<MicrosoftSession>>,
     pub login: Mutex<Option<PendingLogin>>,
@@ -76,7 +69,7 @@ impl AppState {
         let mut system = sysinfo::System::new();
         system.refresh_memory();
         Ok(Self {
-            core: RwLock::new(Arc::new(make_core(data_dir)?)),
+            core: RwLock::new(Arc::new(make_core(data_dir, &settings)?)),
             settings: Mutex::new(settings),
             settings_path,
             accounts,
@@ -124,7 +117,7 @@ impl AppState {
         std::fs::write(&probe, b"")?;
         let _ = std::fs::remove_file(probe);
 
-        *self.core.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(make_core(target)?);
+        *self.core.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(make_core(target, &self.settings())?);
         self.update_settings(|s| s.data_dir = dir)
     }
 
@@ -165,8 +158,12 @@ impl AppState {
     }
 }
 
-fn make_core(data_dir: PathBuf) -> AppResult<Core> {
+fn make_core(data_dir: PathBuf, settings: &Settings) -> AppResult<Core> {
     let core = Core::new(LauncherPaths::new(data_dir))?;
+    // Не вышло (например, игра ещё идёт) — попробуем при следующем запуске, а лаунчер должен открыться.
+    if let Err(err) = core.separate_folders(&settings.recent_versions(), |dir| trash::delete(dir).map_err(std::io::Error::other)) {
+        tracing::warn!(%err, "cannot give every version its own folder yet");
+    }
     Ok(match config::dev_server() {
         Some(base) => core
             .with_manifest_url(format!("{base}/version_manifest_v2.json"))

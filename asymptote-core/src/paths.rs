@@ -1,13 +1,12 @@
 //! Структура папок лаунчера.
 //!
 //! Общие данные (библиотеки, ассеты, версии, Java) лежат в одном месте и переиспользуются
-//! всеми сборками, а у каждой сборки (инстанса) своя игровая папка: сохранения, моды, настройки.
+//! всеми, а игровая папка (миры, моды, настройки) у каждой версии и у каждой сборки своя.
 //!
 //! ```text
 //! <root>/
 //!   libraries/  assets/{indexes,objects,log-configs}/  versions/<id>/  runtimes/
-//!   instances/<name>/        <- game_directory сборки (`default` — общая папка обычных версий)
-//!   games/<version>/         <- game_directory версии, если включены отдельные папки
+//!   instances/<name>/        <- game_directory версии (`1.21.4`) или сборки
 //! ```
 //!
 //! Это НЕ `.minecraft`: у официального лаунчера та же папка, и мы бы мешали друг другу.
@@ -137,26 +136,12 @@ impl LauncherPaths {
         self.root.join("instances")
     }
 
-    /// Игровые папки обычных версий, если у каждой своя.
+    /// Прежнее место отдельных папок версий: отсюда переезжает `old_layout.rs`.
     pub fn games(&self) -> PathBuf {
         self.root.join("games")
     }
 
-    /// Отдельная игровая папка обычной версии (настройка «своя папка для каждой версии»).
-    pub fn version_game_dir(&self, version_id: &str) -> PathBuf {
-        self.games().join(version_id)
-    }
-
-    /// Где играет обычная версия: в своей папке или в общей для всех.
-    pub fn plain_game_dir(&self, version_id: &str, separate: bool) -> PathBuf {
-        if separate {
-            self.version_game_dir(version_id)
-        } else {
-            self.instance_dir("default")
-        }
-    }
-
-    /// Имя инстанса должно быть безопасным именем папки (см. `Core::create_instance`).
+    /// Игровая папка версии или сборки. Имя сборки должно быть безопасным именем папки (см. `Core::create_instance`).
     pub fn instance_dir(&self, name: &str) -> PathBuf {
         self.instances().join(name)
     }
