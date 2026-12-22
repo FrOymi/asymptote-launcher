@@ -1,5 +1,6 @@
 <script lang="ts">
   import { app, type Entry } from "../lib/app.svelte";
+  import { t } from "../lib/i18n.svelte";
   let { entry, onclose }: { entry: Entry; onclose: () => void } = $props();
   let box: HTMLElement;
   let follow = true; // перестаём прокручивать вниз, если человек сам ушёл выше
@@ -11,7 +12,7 @@
   });
   async function copy() {
     await app.attempt(() => navigator.clipboard.writeText(lines.map((l) => l.text).join("\n")));
-    app.say("Журнал скопирован");
+    app.say(t().log.copied);
   }
 </script>
 
@@ -19,9 +20,9 @@
 
 <div class="log">
   <header>
-    <h1>Журнал {entry.title}</h1>
-    <button class="btn" onclick={copy}>Скопировать</button>
-    <button class="btn" onclick={onclose}>Закрыть</button>
+    <h1>{t().log.title(entry.title)}</h1>
+    <button class="btn" onclick={copy}>{t().log.copy}</button>
+    <button class="btn" onclick={onclose}>{t().close}</button>
   </header>
   <pre class="selectable" bind:this={box} onscroll={() => (follow = box.scrollTop + box.clientHeight > box.scrollHeight - 30)}>{#each lines as line, i (i)}<span class={{ danger: line.error || line.text.startsWith("[ERROR]") }}>{line.text + "\n"}</span>{/each}</pre>
 </div>

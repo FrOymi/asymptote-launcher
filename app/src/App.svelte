@@ -6,6 +6,7 @@
   import { DEFAULT_THEME } from "./design/themes";
   import { app } from "./lib/app.svelte";
   import { errorText, toError } from "./lib/errors";
+  import { t } from "./lib/i18n.svelte";
   import AddVersion from "./screens/AddVersion.svelte";
   import Home from "./screens/Home.svelte";
   import Login from "./screens/Login.svelte";
@@ -63,7 +64,7 @@
 {#if failure}
   <div class="failure">
     <TitleBar />
-    <h1>Лаунчер не запустился</h1>
+    <h1>{t().notStarted}</h1>
     <p>{failure}</p>
   </div>
 {:else if app.ready}
@@ -81,13 +82,13 @@
   {#if app.toast}
     <div class={["toast", { error: app.toast.error }]} role="status" transition:fade={{ duration: 140 }}>
       <p class="selectable">{app.toast.text}</p>
-      <button class="link" onclick={() => (app.toast = null)}>Закрыть</button>
+      <button class="link" onclick={() => (app.toast = null)}>{t().close}</button>
     </div>
   {/if}
 {/if}
 {#if !shown && !failure}
   <!-- Щелчок пропускает заставку -->
-  <button class="skip" aria-label="Пропустить заставку" onclick={() => app.scene?.skipIntro()}></button>
+  <button class="skip" aria-label={t().skipIntro} onclick={() => app.scene?.skipIntro()}></button>
 {/if}
 
 <style>

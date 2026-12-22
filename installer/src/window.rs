@@ -19,6 +19,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::install::{self, Fault, Installed};
 use crate::paint::{body, color, display, Painter, Rect};
+use crate::texts::texts;
 
 const W: f32 = 640.0;
 const H: f32 = 400.0;
@@ -29,6 +30,8 @@ const MAIN: Rect = Rect::new(W - PAD - 216.0, 292.0, 216.0, 64.0);
 const CLOSE: Rect = Rect::new(W - 46.0, 0.0, 46.0, 36.0);
 const MINIMIZE: Rect = Rect::new(W - 92.0, 0.0, 46.0, 36.0);
 const LEFT_WIDTH: f32 = MAIN.x - PAD - 24.0;
+/// Галочка вместе с подписью
+const DESKTOP_WIDTH: f32 = 230.0;
 
 /// Установка занимает пару секунд. Показываем её не короче этого, иначе не заметить, что она вообще прошла.
 const SHORTEST: f32 = 2.4;
@@ -133,7 +136,7 @@ impl App {
         match control {
             Control::Main => (self.state != State::Working).then_some(MAIN),
             Control::Folder => self.can_choose_folder().then_some(self.folder_link),
-            Control::Desktop => (self.state == State::Ready).then_some(Rect::new(PAD, 326.0, 230.0, 30.0)),
+            Control::Desktop => (self.state == State::Ready).then_some(Rect::new(PAD, 326.0, DESKTOP_WIDTH, 30.0)),
             Control::Minimize => Some(MINIMIZE),
             Control::Close => (self.state != State::Working).then_some(CLOSE),
         }
@@ -154,23 +157,26 @@ impl App {
     }
 
     fn button(&self) -> &'static str {
+        let t = texts();
         match self.state {
-            State::Ready if self.old.as_ref().is_some_and(|old| old.version == install::VERSION) => "Переустановить",
-            State::Ready if self.old.is_some() => "Обновить",
-            State::Ready => "Установить",
-            State::Working => "Установка",
-            State::Failed(_) => "Повторить",
-            State::Done => "Запустить",
+            State::Ready if self.old.as_ref().is_some_and(|old| old.version == install::VERSION) => t.reinstall,
+            State::Ready if self.old.is_some() => t.update,
+            State::Ready => t.install,
+            State::Working => t.installing,
+            State::Failed(_) => t.retry,
+            State::Done => t.launch,
         }
     }
 
     fn subtitle(&self) -> String {
-        let version = install::VERSION;
-        match &self.old {
-            Some(old) if self.state != State::Done && old.version != version => format!("Стоит версия {}, поставим {version}", old.version),
-            _ if self.state == State::Done => format!("Asymptote {version} на вашем компьютере"),
-            _ => format!("Лаунчер Minecraft, версия {version}"),
-        }
+        let t = texts();
+        let old = self.old.as_ref().map_or("", |old| &old.version);
+        let line = match self.state {
+            State::Done => t.installed,
+            _ if self.old.is_some() && old != install::VERSION => t.upgrade,
+            _ => t.about,
+        };
+        line.replace("{old}", old).replace("{new}", install::VERSION)
     }
 
     /// Шаг анимации. Возвращает false, когда двигаться больше нечему.
@@ -211,7 +217,7 @@ impl App {
     }
 
     fn draw(&mut self) -> Result<()> {
-        let p = &self.painter;
+        let (p, t) = (&self.painter, texts());
         p.background(H)?;
 
         // Верхний угол: свернуть и закрыть
@@ -238,7 +244,7 @@ impl App {
             title("Asymptote", (1.0 - turn * 2.0).max(0.0))?;
         }
         if turn > 0.0 {
-            title("Готово", (turn * 2.0 - 1.0).max(0.0))?;
+            title(t.done, (turn * 2.0 - 1.0).max(0.0))?;
         }
         p.text(&self.subtitle(), PAD, 132.0, W - 2.0 * PAD, body(16.0, 400, color::MUTED))?;
 
@@ -274,7 +280,7 @@ impl App {
             State::Ready => {
                 folder_y = Some(308.0);
                 if self.old.is_none() {
-                    p.text("Лаунчер и игра будут в одной папке", PAD, 282.0, LEFT_WIDTH, body(14.0, 400, color::MUTED))?;
+                    p.text(t.one_folder, PAD, 282.0, LEFT_WIDTH, body(14.0, 400, color::MUTED))?;
                 }
                 let r = Self::desktop_box();
                 p.fill(r, 3.0, if self.desktop { color::ACCENT } else { color::INK }, if self.desktop { 0.38 } else { 0.06 })?;
@@ -284,31 +290,31 @@ impl App {
                     p.line((r.x + 4.5, r.y + 9.5), (r.x + 7.8, r.y + 12.8), color::INK, 1.0, 1.6)?;
                     p.line((r.x + 7.3, r.y + 12.8), (r.x + 13.8, r.y + 5.8), color::INK, 1.0, 1.6)?;
                 }
-                p.text("Ярлык на рабочем столе", r.x + 28.0, 346.5, 230.0, body(16.0, 400, color::INK))?;
+                p.text(t.desktop, r.x + 28.0, 346.5, 230.0, body(16.0, 400, color::INK))?;
             }
-            State::Working if self.webview => status("Ставим лаунчер", "Это займёт несколько секунд", color::INK)?,
-            State::Working => status("Скачиваем WebView2", "Компонент Windows, нужен один раз", color::INK)?,
+            State::Working if self.webview => status(t.working.0, t.working.1, color::INK)?,
+            State::Working => status(t.webview.0, t.webview.1, color::INK)?,
             State::Failed(fault) => {
-                let (title, note) = fault.text();
+                let (title, note) = t.fault(fault);
                 p.text(title, PAD, 308.0, LEFT_WIDTH, body(17.0, 600, color::DANGER))?;
                 p.text(note, PAD, 332.0, LEFT_WIDTH, body(14.0, 400, color::INK))?;
                 if self.can_choose_folder() {
                     folder_y = Some(356.0);
                 }
             }
-            State::Done if self.desktop => status("Можно играть", "Ярлыки: рабочий стол и меню «Пуск»", color::INK)?,
-            State::Done => status("Можно играть", "Ярлык в меню «Пуск»", color::INK)?,
+            State::Done if self.desktop => status(t.ready, t.both_shortcuts, color::INK)?,
+            State::Done => status(t.ready, t.menu_shortcut, color::INK)?,
         }
         if let Some(y) = folder_y {
             let style = body(14.0, 400, color::MUTED);
             if self.old.is_some() {
-                p.text("Миры, моды и настройки останутся", PAD, y, LEFT_WIDTH, body(15.0, 400, color::MUTED))?;
+                p.text(t.kept, PAD, y, LEFT_WIDTH, body(15.0, 400, color::MUTED))?;
             } else {
                 let link = body(14.0, 500, color::INK);
-                let link_width = p.measure("Изменить", link)?;
+                let link_width = p.measure(t.change, link)?;
                 let used = p.text(&self.dir.to_string_lossy(), PAD, y, LEFT_WIDTH - link_width - 12.0, style)?;
                 let x = PAD + used.min(LEFT_WIDTH - link_width - 12.0) + 12.0;
-                p.text("Изменить", x, y, link_width + 4.0, link)?;
+                p.text(t.change, x, y, link_width + 4.0, link)?;
                 let hot = self.hover == Some(Control::Folder);
                 p.line((x, y + 4.5), (x + link_width, y + 4.5), color::INK, if hot { 1.0 } else { 0.45 }, 1.0)?;
                 self.folder_link = Rect::new(x - 4.0, y - 16.0, link_width + 8.0, 24.0);
@@ -407,7 +413,7 @@ fn pick_folder(hwnd: HWND) -> Result<PathBuf> {
     unsafe {
         let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
         dialog.SetOptions(dialog.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)?;
-        dialog.SetTitle(w!("Куда установить Asymptote"))?;
+        dialog.SetTitle(&HSTRING::from(texts().pick_folder))?;
         dialog.Show(Some(hwnd))?;
         let name = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
         let path = PathBuf::from(name.to_hstring().to_os_string());
@@ -616,7 +622,7 @@ pub fn run() -> Result<()> {
         if RegisterClassW(&class) == 0 {
             return Err(windows::core::Error::from_thread());
         }
-        let title = HSTRING::from("Установка Asymptote");
+        let title = HSTRING::from(texts().window);
         let style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
         let hwnd = CreateWindowExW(Default::default(), class.lpszClassName, &title, style, CW_USEDEFAULT, 0, 100, 100, None, None, Some(instance), None)?;
 
@@ -650,6 +656,7 @@ pub fn run() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::texts::{EN, RU};
 
     #[test]
     fn fonts_of_the_launcher_are_loaded() {
@@ -659,16 +666,26 @@ mod tests {
     #[test]
     fn every_text_fits() {
         let p = Painter::new().unwrap();
-        for fault in FAULTS {
-            let (title, note) = fault.text();
-            assert!(p.measure(title, body(17.0, 600, 0)).unwrap() <= LEFT_WIDTH, "{title}");
-            assert!(p.measure(note, body(14.0, 400, 0)).unwrap() <= LEFT_WIDTH, "{note}");
-        }
-        for text in ["Компонент Windows, нужен один раз", "Миры, моды и настройки останутся", "Ярлыки: рабочий стол и меню «Пуск»", "Лаунчер и игра будут в одной папке"] {
-            assert!(p.measure(text, body(15.0, 400, 0)).unwrap() <= LEFT_WIDTH, "{text}");
-        }
-        for text in ["Установить", "Обновить", "Переустановить", "Повторить", "Запустить", "Установка"] {
-            assert!(p.measure(text, display(36.0, 560, 0)).unwrap() <= MAIN.w - 24.0, "{text}");
+        let fits = |text: &str, style, width: f32| assert!(p.measure(text, style).unwrap() <= width, "{text}");
+        for t in [&RU, &EN] {
+            for fault in FAULTS {
+                let (title, note) = t.fault(fault);
+                fits(title, body(17.0, 600, 0), LEFT_WIDTH);
+                fits(note, body(14.0, 400, 0), LEFT_WIDTH);
+            }
+            for (title, note) in [t.working, t.webview, (t.ready, t.both_shortcuts), (t.ready, t.menu_shortcut)] {
+                fits(title, body(18.0, 600, 0), LEFT_WIDTH);
+                fits(note, body(14.0, 400, 0), LEFT_WIDTH);
+            }
+            fits(t.one_folder, body(14.0, 400, 0), LEFT_WIDTH);
+            fits(t.kept, body(15.0, 400, 0), LEFT_WIDTH);
+            fits(t.desktop, body(16.0, 400, 0), DESKTOP_WIDTH - 28.0);
+            for text in [t.upgrade, t.about, t.installed] {
+                fits(&text.replace("{old}", "10.10.10").replace("{new}", "10.10.10"), body(16.0, 400, 0), W - 2.0 * PAD);
+            }
+            for text in [t.install, t.update, t.reinstall, t.installing, t.retry, t.launch] {
+                fits(text, display(36.0, 560, 0), MAIN.w - 24.0);
+            }
         }
     }
 }

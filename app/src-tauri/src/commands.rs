@@ -17,7 +17,7 @@ use crate::config;
 use crate::error::{AppError, AppResult};
 use crate::folders;
 use crate::login_window;
-use crate::settings::{recommended_memory, AfterLaunch, Mode, Settings};
+use crate::settings::{recommended_memory, AfterLaunch, Language, Mode, Settings};
 use crate::state::{lock, AppState, PendingLogin, REPAIR_JOB};
 
 // ---- что можно запустить ----
@@ -133,6 +133,7 @@ pub struct Bootstrap {
     recommended_memory_mb: u32,
     /// `windows`, `osx` или `linux`.
     os: String,
+    system_language: Language,
     app_version: &'static str,
 }
 
@@ -158,6 +159,7 @@ pub fn bootstrap(state: State<'_, AppState>) -> AppResult<Bootstrap> {
         total_memory_mb: state.total_memory_mb,
         recommended_memory_mb: recommended_memory(state.total_memory_mb),
         os: core.platform().os.clone(),
+        system_language: Language::system(),
         app_version: env!("CARGO_PKG_VERSION"),
     })
 }

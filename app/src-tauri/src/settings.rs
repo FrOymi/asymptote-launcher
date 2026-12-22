@@ -16,6 +16,28 @@ pub enum Mode {
     Online,
 }
 
+/// Язык лаунчера. Тексты лежат в `src/lib/texts`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Language {
+    Ru,
+    En,
+}
+
+impl Language {
+    /// Язык системы, а если перевода на него нет — английский.
+    pub fn system() -> Self {
+        Self::from_locale(&sys_locale::get_locale().unwrap_or_default())
+    }
+
+    fn from_locale(locale: &str) -> Self {
+        match locale.split(['-', '_']).next() {
+            Some(language) if language.eq_ignore_ascii_case("ru") => Self::Ru,
+            _ => Self::En,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AfterLaunch {
@@ -56,6 +78,8 @@ pub struct Theme {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
+    /// `None` — язык системы.
+    pub language: Option<Language>,
     pub mode: Mode,
     pub nick: String,
     /// Что выбрано в списке слева: `v:<версия>` или `b:<сборка>`.
@@ -84,6 +108,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            language: None,
             mode: Mode::Offline,
             nick: String::new(),
             last_target: None,
@@ -103,6 +128,10 @@ impl Default for Settings {
 }
 
 impl Settings {
+    pub fn language(&self) -> Language {
+        self.language.unwrap_or_else(Language::system)
+    }
+
     /// Обычные версии от недавно запущенных к давним.
     pub fn recent_versions(&self) -> Vec<String> {
         let mut played: Vec<_> = self.last_played.iter().filter_map(|(key, time)| Some((*time, key.strip_prefix("v:")?))).collect();
@@ -153,6 +182,15 @@ fn split_args(text: &str) -> Vec<String> {
 mod tests {
     use super::*;
     use asymptote_core::store::read_json;
+
+    #[test]
+    fn unknown_languages_fall_back_to_english() {
+        assert_eq!(["ru-RU", "ru", "ru_UA.UTF-8"].map(Language::from_locale), [Language::Ru; 3]);
+        assert_eq!(["en-US", "de-DE", "uk-UA", "run", ""].map(Language::from_locale), [Language::En; 5]);
+        let chosen = Settings { language: Some(Language::Ru), ..Settings::default() };
+        assert_eq!(chosen.language(), Language::Ru);
+        assert_eq!(serde_json::to_value(chosen).unwrap()["language"], "ru");
+    }
 
     #[test]
     fn arguments_respect_quotes() {

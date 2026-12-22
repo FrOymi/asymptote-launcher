@@ -1,15 +1,16 @@
 <!-- Каталог: слева версии с фильтром, справа — как поставить выбранную. -->
 <script lang="ts">
   import { app } from "../lib/app.svelte";
-  import { formatDate, KIND_NAMES } from "../lib/format";
+  import { formatDate } from "../lib/format";
+  import { t } from "../lib/i18n.svelte";
   import type { Filter, VersionKind } from "../lib/types";
   import Check from "../ui/Check.svelte";
 
-  const FILTERS: { key: keyof Filter; label: string; kind: VersionKind }[] = [
-    { key: "release", label: "Релизы", kind: "release" },
-    { key: "snapshot", label: "Снапшоты", kind: "snapshot" },
-    { key: "oldBeta", label: "Бета", kind: "old_beta" },
-    { key: "oldAlpha", label: "Альфа", kind: "old_alpha" },
+  const FILTERS: { key: keyof Filter; kind: VersionKind }[] = [
+    { key: "release", kind: "release" },
+    { key: "snapshot", kind: "snapshot" },
+    { key: "oldBeta", kind: "old_beta" },
+    { key: "oldAlpha", kind: "old_alpha" },
   ];
   const ROW = 38;
 
@@ -58,45 +59,45 @@
 
 <section>
   <div class="head">
-    <h1>Добавить версию</h1>
+    <h1>{t().add.title}</h1>
     <!-- svelte-ignore a11y_autofocus -->
-    <input class="input" type="search" placeholder="Найти, например 1.20" bind:value={query} oninput={reset} {onkeydown} autofocus aria-label="Поиск версии" />
+    <input class="input" type="search" placeholder={t().add.search} bind:value={query} oninput={reset} {onkeydown} autofocus aria-label={t().add.searchLabel} />
     <div class="filters">
       {#each FILTERS as f (f.key)}
-        <Check bind:checked={app.settings.filter[f.key]} onchange={() => (reset(), app.save())}>{f.label}</Check>
+        <Check bind:checked={app.settings.filter[f.key]} onchange={() => (reset(), app.save())}>{t().add.filters[f.kind]}</Check>
       {/each}
     </div>
   </div>
 
-  <div class="list" bind:this={list} bind:clientHeight={height} onscroll={() => (scroll = list!.scrollTop)} {onkeydown} role="listbox" tabindex="0" aria-label="Версии">
+  <div class="list" bind:this={list} bind:clientHeight={height} onscroll={() => (scroll = list!.scrollTop)} {onkeydown} role="listbox" tabindex="0" aria-label={t().add.list}>
     {#if found.length}
       <div style:height="{found.length * ROW}px" style:padding-top="{first * ROW}px">
         {#each visible as v (v.id)}
           <button class={["row", { active: chosen === v.id }]} role="option" aria-selected={chosen === v.id} tabindex="-1" style:height="{ROW}px" onclick={() => (chosen = v.id)}>
             <span class="id">{v.id}</span>
-            <span class={["muted small", { have: app.installed.includes(v.id) }]}>{app.installed.includes(v.id) ? "установлена" : v.type === "release" ? "" : KIND_NAMES[v.type].toLowerCase()}</span>
+            <span class={["muted small", { have: app.installed.includes(v.id) }]}>{app.installed.includes(v.id) ? t().add.installed : v.type === "release" ? "" : t().kinds[v.type].toLowerCase()}</span>
             <span class="muted date">{v.releaseTime ? formatDate(v.releaseTime) : ""}</span>
           </button>
         {/each}
       </div>
     {:else if !app.manifest}
-      <p class="note">{app.manifestFailed ? "Список версий не загрузился. Проверьте интернет." : "Загружаем список версий."}</p>
-      {#if app.manifestFailed}<button class="btn" onclick={() => app.refreshManifest()}>Попробовать снова</button>{/if}
+      <p class="note">{app.manifestFailed ? t().add.failed : t().add.loading}</p>
+      {#if app.manifestFailed}<button class="btn" onclick={() => app.refreshManifest()}>{t().retry}</button>{/if}
     {:else if hidden}
-      <p class="note">{hidden.id} есть в списке, но этот вид версий сейчас скрыт. Включите «{FILTERS.find((f) => f.kind === hidden.type)?.label ?? KIND_NAMES[hidden.type]}» выше.</p>
+      <p class="note">{t().add.hidden(hidden.id, t().add.filters[hidden.type])}</p>
     {:else}
-      <p class="note">{query ? "Такой версии нет." : "Отметьте выше, какие версии показывать."}</p>
+      <p class="note">{query ? t().add.notFound : t().add.chooseKinds}</p>
     {/if}
   </div>
 
   <form onsubmit={(e) => (e.preventDefault(), chosen && void app.add(chosen, name))}>
     {#if version}
       <h1 class="chosen">{version.id}</h1>
-      <label class="muted" for="name">Название сборки</label>
-      <input id="name" class="input" bind:value={name} maxlength="40" placeholder="Необязательно" autocomplete="off" />
-      <button class="btn solid">{name.trim() ? "Создать сборку" : installed ? "Перейти к версии" : "Скачать"}</button>
+      <label class="muted" for="name">{t().add.buildName}</label>
+      <input id="name" class="input" bind:value={name} maxlength="40" placeholder={t().add.optional} autocomplete="off" />
+      <button class="btn solid">{name.trim() ? t().add.create : installed ? t().add.go : t().add.download}</button>
     {:else}
-      <p class="muted">Выберите версию в списке.</p>
+      <p class="muted">{t().add.choose}</p>
     {/if}
   </form>
 </section>

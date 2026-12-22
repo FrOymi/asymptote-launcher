@@ -19,13 +19,13 @@ describe("темы", () => {
     for (const p of PRESETS)
       for (const palette of [p.offline, p.online]) {
         const t = derive(palette);
-        expect(contrast(t.ink, t.bg), p.name).toBeGreaterThanOrEqual(7);
-        expect(contrast(t.muted, t.bg), p.name).toBeGreaterThanOrEqual(4.5);
-        expect(contrast(t.label, t.bg), p.name).toBeGreaterThanOrEqual(6);
+        expect(contrast(t.ink, t.bg), p.id).toBeGreaterThanOrEqual(7);
+        expect(contrast(t.muted, t.bg), p.id).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(t.label, t.bg), p.id).toBeGreaterThanOrEqual(6);
         // Подпись должна быть заметно тише основного текста, иначе всё сливается в одно.
-        expect(contrast(t.ink, t.bg) / contrast(t.muted, t.bg), p.name).toBeGreaterThanOrEqual(1.5);
-        expect(contrast(t.danger, t.bg), p.name).toBeGreaterThanOrEqual(4.5);
-        expect(contrast(t["on-accent"], t.accent), p.name).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(t.ink, t.bg) / contrast(t.muted, t.bg), p.id).toBeGreaterThanOrEqual(1.5);
+        expect(contrast(t.danger, t.bg), p.id).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(t["on-accent"], t.accent), p.id).toBeGreaterThanOrEqual(4.5);
       }
   });
   it("противоположная палитра меняет оттенок и остаётся читаемой", () => {

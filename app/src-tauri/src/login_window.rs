@@ -14,12 +14,15 @@ use tokio::sync::mpsc;
 use crate::config;
 use crate::error::{AppError, AppResult};
 use crate::folders;
+use crate::settings::Language;
 use crate::state::AppState;
-
-const TITLE: &str = "Вход в аккаунт Microsoft";
 
 /// Показывает страницу и ждёт, пока Microsoft вернёт ответ. К моменту возврата окно уже закрыто.
 pub async fn ask(app: &AppHandle, login: &BrowserLogin, cancel: &CancellationToken) -> AppResult<Url> {
+    let title = match app.state::<AppState>().settings().language() {
+        Language::Ru => "Вход в аккаунт Microsoft",
+        Language::En => "Microsoft account sign-in",
+    };
     // `Some` — ответ Microsoft, `None` — пользователь закрыл окно.
     let (sender, mut answers) = mpsc::unbounded_channel::<Option<Url>>();
     // Прежнее окно может ещё закрываться, поэтому имя каждый раз новое.
@@ -29,7 +32,7 @@ pub async fn ask(app: &AppHandle, login: &BrowserLogin, cancel: &CancellationTok
     let (finished, on_answer) = (login.clone(), sender.clone());
     let browser = app.clone();
     let mut window = WebviewWindowBuilder::new(app, label, WebviewUrl::External(login.url.clone()))
-        .title(TITLE)
+        .title(title)
         .inner_size(500.0, 680.0)
         .min_inner_size(400.0, 520.0)
         .maximizable(false)
@@ -51,10 +54,10 @@ pub async fn ask(app: &AppHandle, login: &BrowserLogin, cancel: &CancellationTok
             NewWindowResponse::Deny
         })
         // Адресной строки нет, поэтому сайт, которому вводят пароль, виден в заголовке.
-        .on_page_load(|window, page| {
+        .on_page_load(move |window, page| {
             if page.event() == PageLoadEvent::Started {
                 if let Some(host) = page.url().host_str() {
-                    let _ = window.set_title(&format!("{TITLE} · {host}"));
+                    let _ = window.set_title(&format!("{title} · {host}"));
                 }
             }
         });

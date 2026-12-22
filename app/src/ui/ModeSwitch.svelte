@@ -1,13 +1,14 @@
 <!-- Переключатель режимов: зажигает и гасит звезду. -->
 <script lang="ts">
   import { app } from "../lib/app.svelte";
+  import { t } from "../lib/i18n.svelte";
   const online = $derived(app.settings.mode === "online");
 </script>
 
-<button role="switch" aria-checked={online} aria-label="Онлайн-режим" onclick={() => app.switchMode()} class={{ online, warming: app.loginOpen && app.loginGoesOnline }}>
-  <span class="name">Офлайн</span>
+<button role="switch" aria-checked={online} aria-label={t().onlineMode} onclick={() => app.switchMode()} class={{ online, warming: app.loginOpen && app.loginGoesOnline }}>
+  <span class="name">{t().offline}</span>
   <span class="track"><span class="knob"></span></span>
-  <span class="name">Онлайн</span>
+  <span class="name">{t().online}</span>
 </button>
 
 <style>

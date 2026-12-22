@@ -6,6 +6,8 @@ mod install;
 #[cfg(windows)]
 mod paint;
 #[cfg(windows)]
+mod texts;
+#[cfg(windows)]
 mod window;
 
 #[cfg(windows)]

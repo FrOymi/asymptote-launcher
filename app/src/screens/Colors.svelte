@@ -3,14 +3,10 @@
   import { contrast, readable } from "../design/color";
   import { opposite, PRESETS, type Palette } from "../design/themes";
   import { app } from "../lib/app.svelte";
+  import { t } from "../lib/i18n.svelte";
   import type { Mode } from "../lib/types";
 
-  const FIELDS: { key: keyof Palette; name: string }[] = [
-    { key: "bg", name: "Фон" },
-    { key: "ink", name: "Текст" },
-    { key: "accent", name: "Кнопки и линии" },
-  ];
-  const NAMES: Record<Mode, string> = { offline: "Офлайн", online: "Онлайн" };
+  const FIELDS: (keyof Palette)[] = ["bg", "ink", "accent"];
 
   let mode = $state<Mode>(app.settings.mode);
   // Переключатель внизу слева мог сменить режим, пока открыт этот экран.
@@ -30,7 +26,7 @@
 </script>
 
 <div class="field">
-  <h2>Готовые пары</h2>
+  <h2>{t().colors.presets}</h2>
   <div class="presets">
     {#each PRESETS as p (p.id)}
       <button class={{ active: app.theme.preset === p.id }} aria-pressed={app.theme.preset === p.id} onclick={() => app.setTheme({ preset: p.id, offline: p.offline, online: p.online })}>
@@ -41,32 +37,32 @@
           </defs>
           <circle cx="32" cy="32" r="26" fill="url(#g-{p.id})" />
         </svg>
-        {p.name}
+        {t().colors.names[p.id]}
       </button>
     {/each}
   </div>
 </div>
 
 <div class="field">
-  <h2>Свои цвета</h2>
-  <div class="modes" role="group" aria-label="Какой режим настраиваем">
+  <h2>{t().colors.own}</h2>
+  <div class="choice" role="group" aria-label={t().colors.whichMode}>
     {#each ["offline", "online"] as const as m (m)}
-      <button class={{ active: mode === m }} aria-pressed={mode === m} onclick={() => show(m)}>{NAMES[m]}</button>
+      <button class={{ active: mode === m }} aria-pressed={mode === m} onclick={() => show(m)}>{t()[m]}</button>
     {/each}
   </div>
   <div class="pickers">
-    {#each FIELDS as f (f.key)}
+    {#each FIELDS as f (f)}
       <label>
-        <input type="color" value={palette[f.key]} oninput={(e) => change(mode, { ...palette, [f.key]: e.currentTarget.value })} />
-        <span>{f.name}<br /><small class="muted">{palette[f.key]}</small></span>
+        <input type="color" value={palette[f]} oninput={(e) => change(mode, { ...palette, [f]: e.currentTarget.value })} />
+        <span>{t().colors[f]}<br /><small class="muted">{palette[f]}</small></span>
       </label>
     {/each}
   </div>
   {#if unreadable}
-    <p class="danger">Текст сливается с фоном. <button class="link" onclick={() => change(mode, { ...palette, ink: readable(palette.ink, palette.bg, 7) })}>Исправить цвет текста</button></p>
+    <p class="danger">{t().colors.unreadable} <button class="link" onclick={() => change(mode, { ...palette, ink: readable(palette.ink, palette.bg, 7) })}>{t().colors.fix}</button></p>
   {/if}
   <div>
-    <button class="btn" onclick={() => change(other, opposite(palette, other))}>Подобрать противоположный {NAMES[other].toLowerCase()}</button>
+    <button class="btn" onclick={() => change(other, opposite(palette, other))}>{t().colors.opposite[other]}</button>
   </div>
 </div>
 
@@ -77,10 +73,6 @@
   .presets svg { width: 64px; height: 64px; }
   .presets button:hover { background: var(--glass); }
   .presets .active, .presets .active:hover { background: var(--glass-strong); border-color: var(--edge); }
-  .modes { display: flex; }
-  .modes button { height: 36px; padding: 0 18px; border: 1px solid var(--edge); background: var(--glass); }
-  .modes button + button { border-left: 0; }
-  .modes .active { background: var(--tint); }
   .pickers { display: flex; gap: 32px; }
   .pickers label { display: flex; gap: 12px; align-items: center; line-height: 1.25; cursor: pointer; }
   input[type="color"] { appearance: none; width: 48px; height: 48px; padding: 0; border: 1px solid var(--muted); background: none; cursor: pointer; }

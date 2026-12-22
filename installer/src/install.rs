@@ -35,18 +35,6 @@ pub enum Fault {
     Broken,
 }
 
-impl Fault {
-    pub fn text(self) -> (&'static str, &'static str) {
-        match self {
-            Fault::Running => ("Asymptote сейчас открыт", "Закройте лаунчер и нажмите «Повторить»."),
-            Fault::Folder => ("В эту папку нельзя записать", "Выберите другую папку."),
-            Fault::WebView => ("Не скачался компонент WebView2", "Проверьте интернет и нажмите «Повторить»."),
-            Fault::Space => ("На диске не хватает места", "Освободите место или смените папку."),
-            Fault::Broken => ("Установка не удалась", "Повторите или скачайте установщик заново."),
-        }
-    }
-}
-
 pub struct Installed {
     pub dir: PathBuf,
     pub version: String,

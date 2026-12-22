@@ -1,7 +1,7 @@
 <script lang="ts">
   import { app, type Entry, type Job } from "../lib/app.svelte";
-  import { isValidNick, KIND_NAMES, lastPlayedText, megabytes } from "../lib/format";
-  import type { Stage } from "../lib/types";
+  import { isValidNick, lastPlayedText, megabytes } from "../lib/format";
+  import { t } from "../lib/i18n.svelte";
   import PlayButton from "../ui/PlayButton.svelte";
   import EditBuild from "./EditBuild.svelte";
   import Log from "./Log.svelte";
@@ -32,29 +32,20 @@
     return Math.round(Math.min(BIGGEST, Math.max(SMALLEST, (TITLE_WIDTH / width) * 98)));
   });
 
-  const STAGE_NAMES: Record<Stage, string> = {
-    resolvingVersion: "Готовим список файлов",
-    coreFiles: "Файлы игры",
-    assets: "Звуки и ресурсы",
-    natives: "Системные библиотеки",
-    javaRuntime: "Java для этой версии",
-    done: "Запускаем",
-  };
-
   function details(entry: Entry): string {
-    const parts = [entry.build ? `Сборка на ${entry.versionId}` : entry.kind ? KIND_NAMES[entry.kind] : "Версия"];
+    const parts = [entry.build ? t().home.buildOn(entry.versionId) : entry.kind ? t().kinds[entry.kind] : t().home.version];
     const played = lastPlayedText(app.settings.lastPlayed[entry.target]);
-    parts.push(!entry.installed ? "скачается при первом запуске" : (played ?? "ещё не запускали"));
+    parts.push(!entry.installed ? t().home.willDownload : (played ?? t().home.neverPlayed));
     return parts.join(", ");
   }
 
   function jobText(job: Job): string {
-    if (job.cancelling) return "Останавливаем загрузку";
-    if (job.kind === "play" && entry?.installed && !job.totalBytes) return "Запускаем";
-    if (!job.started && Object.keys(app.jobs).length > 1) return "Ждём, пока закончится другая загрузка";
-    let text = job.kind === "repair" ? `Проверяем: ${STAGE_NAMES[job.stage].toLowerCase()}` : STAGE_NAMES[job.stage];
-    if (job.totalBytes) text += `, ${megabytes(Math.min(job.doneBytes, job.totalBytes))} из ${megabytes(job.totalBytes)}`;
-    if (job.totalBytes && job.speed > 50_000) text += `, ${megabytes(job.speed)}/с`;
+    if (job.cancelling) return t().home.stopping;
+    if (job.kind === "play" && entry?.installed && !job.totalBytes) return t().home.stages.done;
+    if (!job.started && Object.keys(app.jobs).length > 1) return t().home.waiting;
+    let text = job.kind === "repair" ? t().home.checking(t().home.stages[job.stage].toLowerCase()) : t().home.stages[job.stage];
+    if (job.totalBytes) text += `, ${megabytes(Math.min(job.doneBytes, job.totalBytes))} ${t().of} ${megabytes(job.totalBytes)}`;
+    if (job.totalBytes && job.speed > 50_000) text += `, ${megabytes(job.speed)}${t().perSecond}`;
     return text;
   }
 
@@ -92,43 +83,43 @@
 
     <div class="player">
       {#if online}
-        <span class="muted">Играть как</span><strong>{app.account?.name}</strong>
+        <span class="muted">{t().home.playAs}</span><strong>{app.account?.name}</strong>
       {:else}
-        <label class="muted" for="nick">Играть как</label>
+        <label class="muted" for="nick">{t().home.playAs}</label>
         <input
-          id="nick" bind:this={nickInput} bind:value={app.settings.nick} placeholder="ваш ник" maxlength="16"
+          id="nick" bind:this={nickInput} bind:value={app.settings.nick} placeholder={t().home.nick} maxlength="16"
           autocomplete="off" spellcheck="false" aria-invalid={nickTouched && !nickOk}
           oninput={() => app.save()} onblur={() => (nickTouched = app.settings.nick !== "")}
           onkeydown={(e) => e.key === "Enter" && !job && !running && play()}
         />
-        {#if nickTouched && !nickOk}<p class="danger small">От 3 до 16 знаков: латинские буквы, цифры и _</p>{/if}
+        {#if nickTouched && !nickOk}<p class="danger small">{t().home.nickRule}</p>{/if}
       {/if}
     </div>
 
     {#if running}
-      <PlayButton bind:element={button} label={starting ? "Запуск" : "В игре"} disabled onclick={() => {}} />
+      <PlayButton bind:element={button} label={starting ? t().home.starting : t().home.inGame} disabled onclick={() => {}} />
     {:else if job}
-      <PlayButton bind:element={button} label={jobText(job) === "Запускаем" ? "Запуск" : `${Math.floor(app.progress(job) * 100)}%`} disabled onclick={() => {}} />
+      <PlayButton bind:element={button} label={jobText(job) === t().home.stages.done ? t().home.starting : `${Math.floor(app.progress(job) * 100)}%`} disabled onclick={() => {}} />
     {:else}
-      <PlayButton bind:element={button} label="Играть" onclick={play} />
+      <PlayButton bind:element={button} label={t().home.play} onclick={play} />
     {/if}
 
     <div class="below" aria-live="polite">
       {#if job}
         <p class="status">{jobText(job)}</p>
-        <div class="actions"><button class="link" disabled={job.cancelling} onclick={() => app.cancel(entry.target)}>Отменить</button></div>
+        <div class="actions"><button class="link" disabled={job.cancelling} onclick={() => app.cancel(entry.target)}>{t().cancel}</button></div>
       {:else}
         <div class="actions">
           <!-- Не на месте «Играть»: случайный второй щелчок не должен закрывать игру -->
-          {#if running}<button class="link" onclick={() => app.stop(entry.target)}>Закрыть игру</button>{/if}
-          {#if app.logs[entry.target]?.length}<button class="link" onclick={() => (dialog = "log")}>Журнал</button>{/if}
-          <button class="link" onclick={() => app.openFolder(entry.target)}>Открыть папку</button>
-          {#if entry.build}<button class="link" onclick={() => (dialog = "edit")}>Изменить</button>{/if}
-          {#if entry.installed && !running}<button class="link" onclick={() => app.repair(entry)}>Починить</button>{/if}
-          {#if (entry.installed || entry.build) && !running}<button class="link" onclick={() => (dialog = "remove")}>Удалить</button>{/if}
+          {#if running}<button class="link" onclick={() => app.stop(entry.target)}>{t().home.closeGame}</button>{/if}
+          {#if app.logs[entry.target]?.length}<button class="link" onclick={() => (dialog = "log")}>{t().home.log}</button>{/if}
+          <button class="link" onclick={() => app.openFolder(entry.target)}>{t().home.folder}</button>
+          {#if entry.build}<button class="link" onclick={() => (dialog = "edit")}>{t().home.edit}</button>{/if}
+          {#if entry.installed && !running}<button class="link" onclick={() => app.repair(entry)}>{t().home.repair}</button>{/if}
+          {#if (entry.installed || entry.build) && !running}<button class="link" onclick={() => (dialog = "remove")}>{t().remove}</button>{/if}
         </div>
         <!-- Под действиями, а не над ними: иначе строка сдвигалась бы при переходе к упавшей версии -->
-        {#if crashed}<p class="crash danger">Игра закрылась с ошибкой. Причина обычно в конце журнала.</p>{/if}
+        {#if crashed}<p class="crash danger">{t().home.crashed}</p>{/if}
       {/if}
     </div>
   </section>
@@ -138,12 +129,12 @@
   {#if dialog === "log"}<Log {entry} onclose={() => (dialog = null)} />{/if}
 {:else}
   <section class="empty">
-    <h1>Нет списка версий</h1>
+    <h1>{t().home.noList}</h1>
     {#if app.manifestFailed}
-      <p>Чтобы скачать первую версию, нужен интернет.</p>
-      <button class="btn solid" onclick={() => app.refreshManifest()}>Попробовать снова</button>
+      <p>{t().home.needInternet}</p>
+      <button class="btn solid" onclick={() => app.refreshManifest()}>{t().retry}</button>
     {:else}
-      <p class="muted">Загружаем его с сервера Mojang.</p>
+      <p class="muted">{t().home.loadingList}</p>
     {/if}
   </section>
 {/if}

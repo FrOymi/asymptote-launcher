@@ -1,11 +1,16 @@
 ; Дополнения к стандартному установщику Tauri. Их вызывает окно установщика (папка installer в корне проекта).
 
-!define MUI_UNCONFIRMPAGE_TEXT_TOP "Лаунчер и все скачанные версии будут удалены."
+!define MUI_UNCONFIRMPAGE_TEXT_TOP "$(uninstallNote)"
+
+; Тексты — в English.nsh и Russian.nsh. Язык NSIS берёт у Windows, а если перевода нет, первый из tauri.windows.conf.json.
 
 ; Галочка про миры включена заранее (функция — в Russian.nsh).
 !define MUI_CUSTOMFUNCTION_UNGUIINIT un.CheckWorlds
 
 !macro NSIS_HOOK_POSTINSTALL
+  ; Без записанного языка удаление начиналось бы с вопроса о нём.
+  WriteRegStr HKCU "${MANUPRODUCTKEY}" "Installer Language" $LANGUAGE
+
   ; В тихом режиме Tauri всегда ставит ярлык на рабочий стол. С ключом /NODESKTOP остаётся только меню «Пуск».
   ; Вместе с ним передаётся /NS: он отключает оба ярлыка, а нужный создаём здесь.
   ${GetOptions} $InstallerArgs "/NODESKTOP" $R0
@@ -30,7 +35,7 @@
       ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --remove-files' $R0
     ${EndIf}
     ${If} $R0 <> 0
-      MessageBox MB_OK|MB_ICONEXCLAMATION "Часть файлов удалить не удалось: они заняты или не поместились в корзину.$\nОни остались в папке:$\n$INSTDIR" /SD IDOK
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(filesLeft)$\n$INSTDIR" /SD IDOK
     ${EndIf}
   ${EndIf}
   ; Дальше установщик Tauri стёр бы папки мимо корзины. Всё нужное уже сделано.

@@ -26,6 +26,8 @@ LangString webview2Downloading ${LANG_RUSSIAN} "Загрузка WebView2..."
 LangString webview2InstallError ${LANG_RUSSIAN} "Ошибка: Не удалось установить WebView2, код выхода: $Webview2InstallExitCode"
 LangString webview2InstallSuccess ${LANG_RUSSIAN} "WebView2 успешно установлен"
 LangString deleteAppData ${LANG_RUSSIAN} "Удалить и миры, моды, настройки (миры и моды уйдут в корзину)"
+LangString uninstallNote ${LANG_RUSSIAN} "Лаунчер и все скачанные версии будут удалены."
+LangString filesLeft ${LANG_RUSSIAN} "Часть файлов удалить не удалось: они заняты или не поместились в корзину.$\nОни остались в папке:"
 
 ; Удаляя лаунчер, обычно хотят убрать всё, поэтому галочка про миры стоит сразу; её видно, и её можно снять.
 ; Здесь, а не в hooks.nsh: тот файл подключается раньше, чем объявлены эти переменные.

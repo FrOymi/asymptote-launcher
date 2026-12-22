@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import { app, LAUNCHER_JOB } from "../lib/app.svelte";
+  import { currentLanguage, LANGUAGES, t, TEXTS } from "../lib/i18n.svelte";
   import Check from "../ui/Check.svelte";
   import Memory from "../ui/Memory.svelte";
   import Colors from "./Colors.svelte";
@@ -26,101 +27,110 @@
 
 <section>
   <div id="game" class="part">
-    <h1>Игра</h1>
+    <h1>{t().settings.game}</h1>
 
     <div class="field">
-      <h2>Память</h2>
-      <Memory bind:value={app.settings.maxMemoryMb} fallback={app.info.recommendedMemoryMb} label="советуем" onchange={save} />
+      <h2>{t().settings.memory}</h2>
+      <Memory bind:value={app.settings.maxMemoryMb} fallback={app.info.recommendedMemoryMb} label={t().settings.advised} onchange={save} />
     </div>
 
     <div class="field">
-      <h2>Окно игры</h2>
-      <Check bind:checked={customSize} onchange={saveSize}>Задать размер окна</Check>
+      <h2>{t().settings.window}</h2>
+      <Check bind:checked={customSize} onchange={saveSize}>{t().settings.customSize}</Check>
       {#if customSize}
         <div class="pair">
-          <input class="input" type="number" min="320" aria-label="Ширина" bind:value={width} oninput={saveSize} />
-          <span>на</span>
-          <input class="input" type="number" min="240" aria-label="Высота" bind:value={height} oninput={saveSize} />
+          <input class="input" type="number" min="320" aria-label={t().settings.width} bind:value={width} oninput={saveSize} />
+          <span>{t().settings.by}</span>
+          <input class="input" type="number" min="240" aria-label={t().settings.height} bind:value={height} oninput={saveSize} />
         </div>
       {/if}
       <Check checked={s.afterLaunch === "hide"} onchange={() => ((app.settings.afterLaunch = s.afterLaunch === "hide" ? "keep" : "hide"), save())}>
-        Прятать лаунчер, пока игра запущена
+        {t().settings.hide}
       </Check>
     </div>
 
     <details class="field">
-      <summary>Для опытных: Java и её параметры</summary>
-      <p>{s.javaPath ?? "Лаунчер сам подбирает и скачивает Java для каждой версии."}</p>
-      {#if s.javaPath}<p class="small muted">Эта Java включится для всех версий. Старым нужна Java 8, новым более свежая.</p>{/if}
+      <summary>{t().settings.java}</summary>
+      <p>{s.javaPath ?? t().settings.javaAuto}</p>
+      {#if s.javaPath}<p class="small muted">{t().settings.javaOwn}</p>{/if}
       <div class="pair">
-        <button class="btn" onclick={() => app.pickJava()}>Выбрать свою Java</button>
-        {#if s.javaPath}<button class="link" onclick={() => ((app.settings.javaPath = null), save())}>Вернуть автоматический выбор</button>{/if}
+        <button class="btn" onclick={() => app.pickJava()}>{t().settings.javaPick}</button>
+        {#if s.javaPath}<button class="link" onclick={() => ((app.settings.javaPath = null), save())}>{t().settings.javaReset}</button>{/if}
       </div>
-      <label class="muted" for="jvm">Дополнительные параметры Java</label>
+      <label class="muted" for="jvm">{t().settings.javaArgs}</label>
       <input id="jvm" class="input" bind:value={app.settings.jvmArgs} oninput={save} placeholder="-XX:+UseG1GC" spellcheck="false" autocomplete="off" />
     </details>
   </div>
 
   <div id="launcher" class="part">
-    <h1>Лаунчер</h1>
+    <h1>{t().settings.launcher}</h1>
 
     <div class="field">
-      <h2>Папка лаунчера</h2>
-      <p class="selectable path">{app.info.dataDir}</p>
-      {#if app.info.nonAsciiPath}
-        <p class="danger">В пути есть нелатинские буквы. Старые версии игры могут не запуститься, лучше выбрать папку вроде D:\Games\Asymptote.</p>
-      {/if}
-      <div class="pair">
-        <button class="btn" disabled={busy} onclick={() => app.changeDataDir(false)}>Выбрать другую</button>
-        <button class="btn" onclick={() => app.openFolder(null)}>Открыть</button>
-        {#if s.dataDir}<button class="link" disabled={busy} onclick={() => app.changeDataDir(true)}>Вернуть стандартную</button>{/if}
+      <h2>{t().settings.language}</h2>
+      <div class="choice" role="group" aria-label={t().settings.language}>
+        {#each LANGUAGES as id (id)}
+          <button class={{ active: currentLanguage() === id }} aria-pressed={currentLanguage() === id} lang={id} onclick={() => app.setLanguage(id)}>{TEXTS[id].name}</button>
+        {/each}
       </div>
-      <p class="small muted">Миры и версии останутся в старой папке.</p>
     </div>
 
     <div class="field">
-      <h2>Починка</h2>
-      <p>Если игра не запускается, попробуйте это.</p>
+      <h2>{t().settings.folder}</h2>
+      <p class="selectable path">{app.info.dataDir}</p>
+      {#if app.info.nonAsciiPath}
+        <p class="danger">{t().settings.nonAscii}</p>
+      {/if}
+      <div class="pair">
+        <button class="btn" disabled={busy} onclick={() => app.changeDataDir(false)}>{t().settings.pickFolder}</button>
+        <button class="btn" onclick={() => app.openFolder(null)}>{t().settings.openFolder}</button>
+        {#if s.dataDir}<button class="link" disabled={busy} onclick={() => app.changeDataDir(true)}>{t().settings.resetFolder}</button>{/if}
+      </div>
+      <p class="small muted">{t().settings.folderNote}</p>
+    </div>
+
+    <div class="field">
+      <h2>{t().settings.repair}</h2>
+      <p>{t().settings.repairNote}</p>
       <div class="pair">
         {#if repair}
-          <span class="percent">Проверяем файлы</span>
-          <button class="link" disabled={repair.cancelling} onclick={() => app.cancel(LAUNCHER_JOB)}>Отменить</button>
+          <span class="percent">{t().settings.repairing}</span>
+          <button class="link" disabled={repair.cancelling} onclick={() => app.cancel(LAUNCHER_JOB)}>{t().cancel}</button>
         {:else}
-          <button class="btn" disabled={busy} onclick={() => app.repairLauncher()}>Починить лаунчер</button>
+          <button class="btn" disabled={busy} onclick={() => app.repairLauncher()}>{t().settings.repairButton}</button>
         {/if}
       </div>
     </div>
 
     <div class="field">
-      <h2>Анимация</h2>
-      <Check bind:checked={app.settings.introAnimation} onchange={save}>Показывать заставку при запуске</Check>
+      <h2>{t().settings.animation}</h2>
+      <Check bind:checked={app.settings.introAnimation} onchange={save}>{t().settings.intro}</Check>
       <Check bind:checked={app.settings.liveBackground} onchange={save}>
-        Движение звёзд на фоне
-        <span class="note">Выключите, если лаунчер тормозит.</span>
+        {t().settings.stars}
+        <span class="note">{t().settings.starsNote}</span>
       </Check>
     </div>
   </div>
 
   <div id="colors" class="part">
-    <h1>Цвета</h1>
+    <h1>{t().settings.colors}</h1>
     <Colors />
   </div>
 
   <div id="account" class="part">
-    <h1>Аккаунт</h1>
+    <h1>{t().settings.account}</h1>
     <div class="field">
       {#if app.account}
-        <p>Вы вошли как <strong>{app.account.name}</strong>.</p>
+        <p>{t().settings.signedInAs} <strong>{app.account.name}</strong>.</p>
         <div class="pair">
-          <button class="btn" onclick={() => app.openLogin(false)}>Войти в другой аккаунт</button>
-          <button class="btn" onclick={() => app.logout()}>Выйти</button>
+          <button class="btn" onclick={() => app.openLogin(false)}>{t().settings.otherAccount}</button>
+          <button class="btn" onclick={() => app.logout()}>{t().settings.signOut}</button>
         </div>
       {:else}
-        <p>Аккаунт нужен для игры онлайн.</p>
-        <div><button class="btn" onclick={() => app.openLogin(false)}>Войти через Microsoft</button></div>
+        <p>{t().settings.accountNote}</p>
+        <div><button class="btn" onclick={() => app.openLogin(false)}>{t().settings.signIn}</button></div>
       {/if}
     </div>
-    <p class="small muted">Asymptote {app.info.appVersion}. Не является продуктом Mojang или Microsoft.</p>
+    <p class="small muted">Asymptote {app.info.appVersion}. {t().settings.legal}</p>
   </div>
 </section>
 

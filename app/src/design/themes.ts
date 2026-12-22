@@ -1,4 +1,4 @@
-// Темы лаунчера. Чтобы добавить свою, допишите строку в PRESETS.
+// Темы лаунчера. Чтобы добавить свою, допишите строку в PRESETS и название в `src/lib/texts`.
 //
 // Тема — пара палитр: офлайн — космос вдали от звезды, онлайн — рядом с ней. Оттенки в паре противоположны
 // (холодный и тёплый), онлайн ярче. Остальные цвета (подписи, линии, подсветка) вычисляются в `derive`,
@@ -18,24 +18,24 @@ export interface Theme {
   online: Palette;
 }
 
-export const PRESETS: { id: string; name: string; offline: Palette; online: Palette }[] = [
+export const PRESETS: { id: string; offline: Palette; online: Palette }[] = [
   {
-    id: "star", name: "Звезда",
+    id: "star",
     offline: { bg: "#081211", ink: "#e4efeb", accent: "#8fd6c4" },
     online: { bg: "#2b100b", ink: "#fff2e6", accent: "#ffb067" },
   },
   {
-    id: "aurora", name: "Аврора",
+    id: "aurora",
     offline: { bg: "#160d0f", ink: "#f2e7e5", accent: "#dba39b" },
     online: { bg: "#06251d", ink: "#e9fff4", accent: "#83efb4" },
   },
   {
-    id: "comet", name: "Комета",
+    id: "comet",
     offline: { bg: "#12100a", ink: "#f0ebdf", accent: "#d3bd8a" },
     online: { bg: "#08262d", ink: "#e8fbff", accent: "#86e6f0" },
   },
   {
-    id: "eclipse", name: "Затмение",
+    id: "eclipse",
     offline: { bg: "#0c0d0d", ink: "#ecedeb", accent: "#c3c9c6" },
     online: { bg: "#2c1c06", ink: "#fff6e0", accent: "#ffd261" },
   },

@@ -1,15 +1,16 @@
 <script lang="ts">
   import { app } from "../lib/app.svelte";
+  import { t } from "../lib/i18n.svelte";
   import { SECTIONS } from "./sections";
 </script>
 
-<nav aria-label="Разделы настроек">
+<nav aria-label={t().settings.sections}>
   <button class="row back" onclick={() => (app.screen = "home")}>
-    <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M7 3L2.5 8L7 13M2.5 8h11" /></svg>Назад к версиям
+    <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M7 3L2.5 8L7 13M2.5 8h11" /></svg>{t().settings.back}
   </button>
-  <h2>Настройки</h2>
-  {#each SECTIONS as s (s.id)}
-    <button class="row" onclick={() => document.getElementById(s.id)?.scrollIntoView({ behavior: "smooth" })}>{s.name}</button>
+  <h2>{t().settings.title}</h2>
+  {#each SECTIONS as id (id)}
+    <button class="row" onclick={() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth" })}>{t().settings[id]}</button>
   {/each}
 </nav>
 

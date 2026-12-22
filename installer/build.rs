@@ -45,10 +45,10 @@ PRODUCTVERSION {numbers},0
 BEGIN
   BLOCK "StringFileInfo"
   BEGIN
-    BLOCK "041904B0"
+    BLOCK "040904B0"
     BEGIN
       VALUE "CompanyName", "Asymptote"
-      VALUE "FileDescription", "Установка Asymptote"
+      VALUE "FileDescription", "Asymptote Setup"
       VALUE "FileVersion", "{version}"
       VALUE "ProductName", "Asymptote"
       VALUE "ProductVersion", "{version}"
@@ -56,7 +56,7 @@ BEGIN
   END
   BLOCK "VarFileInfo"
   BEGIN
-    VALUE "Translation", 0x419, 1200
+    VALUE "Translation", 0x409, 1200
   END
 END
 "#,

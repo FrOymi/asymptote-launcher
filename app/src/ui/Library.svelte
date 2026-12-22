@@ -1,14 +1,15 @@
 <!-- Левая колонка: сборки и установленные версии. -->
 <script lang="ts">
   import { app, type Entry } from "../lib/app.svelte";
+  import { t } from "../lib/i18n.svelte";
 
   function status(entry: Entry): string {
-    if (entry.target in app.starting) return "запуск";
-    if (app.running[entry.target] !== undefined) return "играет";
+    if (entry.target in app.starting) return t().library.starting;
+    if (app.running[entry.target] !== undefined) return t().library.running;
     const job = app.jobs[entry.target];
     if (job) return `${Math.floor(app.progress(job) * 100)}%`;
     if (entry.build) return entry.versionId;
-    return entry.installed ? "" : "не скачана";
+    return entry.installed ? "" : t().library.notInstalled;
   }
 </script>
 
@@ -20,22 +21,22 @@
   </button>
 {/snippet}
 
-<nav aria-label="Мои версии">
+<nav aria-label={t().library.label}>
   {#if app.buildEntries.length}
-    <h2>Сборки</h2>
+    <h2>{t().library.builds}</h2>
     {#each app.buildEntries as entry (entry.target)}{@render row(entry)}{/each}
   {/if}
   {#if app.versionEntries.length}
-    <h2>Версии</h2>
+    <h2>{t().library.versions}</h2>
     {#each app.versionEntries as entry (entry.target)}{@render row(entry)}{/each}
   {/if}
 </nav>
 <div class="foot">
   <button class={["row", { active: app.screen === "add" }]} onclick={() => (app.screen = "add")}>
-    <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v11M2.5 8h11" /></svg>Добавить версию
+    <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v11M2.5 8h11" /></svg>{t().library.add}
   </button>
   <button class="row" onclick={() => (app.screen = "settings")}>
-    <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 4.5h6M11.5 4.5h3M1.5 11.5h3M8.5 11.5h6" /><circle cx="9.5" cy="4.5" r="2" /><circle cx="6.5" cy="11.5" r="2" /></svg>Настройки
+    <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 4.5h6M11.5 4.5h3M1.5 11.5h3M8.5 11.5h6" /><circle cx="9.5" cy="4.5" r="2" /><circle cx="6.5" cy="11.5" r="2" /></svg>{t().library.settings}
   </button>
 </div>
 

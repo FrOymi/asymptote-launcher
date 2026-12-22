@@ -1,6 +1,7 @@
 <script lang="ts">
   import { app } from "../lib/app.svelte";
   import { win } from "../lib/api";
+  import { t } from "../lib/i18n.svelte";
 </script>
 
 <header data-tauri-drag-region>
@@ -11,9 +12,9 @@
   <span>Asymptote</span>
   {#if app.info?.os !== "osx"}
     <div class="controls">
-      <button aria-label="Свернуть" onclick={win.minimize}><svg viewBox="0 0 10 10"><path d="M0 5h10" /></svg></button>
-      <button aria-label="Развернуть" onclick={win.toggleMaximize}><svg viewBox="0 0 10 10"><path d="M.5.5h9v9h-9z" /></svg></button>
-      <button class="close" aria-label="Закрыть" onclick={win.close}><svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10" /></svg></button>
+      <button aria-label={t().minimize} onclick={win.minimize}><svg viewBox="0 0 10 10"><path d="M0 5h10" /></svg></button>
+      <button aria-label={t().maximize} onclick={win.toggleMaximize}><svg viewBox="0 0 10 10"><path d="M.5.5h9v9h-9z" /></svg></button>
+      <button class="close" aria-label={t().close} onclick={win.close}><svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10" /></svg></button>
     </div>
   {/if}
 </header>

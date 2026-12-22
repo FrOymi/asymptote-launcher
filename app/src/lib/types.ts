@@ -2,6 +2,7 @@
 // Rust-сторона: asymptote-core/docs/frontend-types.ts, src-tauri/src/settings.rs, src-tauri/src/commands.rs.
 
 import type { Theme } from "../design/themes";
+import type { Language } from "./i18n.svelte";
 
 export type Mode = "offline" | "online";
 export type VersionKind = "release" | "snapshot" | "old_beta" | "old_alpha" | "other";
@@ -37,6 +38,8 @@ export interface Filter {
 }
 
 export interface Settings {
+  /** `null` — язык системы */
+  language: Language | null;
   mode: Mode;
   nick: string;
   lastTarget: string | null;
@@ -70,6 +73,7 @@ export interface Bootstrap {
   totalMemoryMb: number;
   recommendedMemoryMb: number;
   os: string;
+  systemLanguage: Language;
   appVersion: string;
 }
 

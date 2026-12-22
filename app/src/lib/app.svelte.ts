@@ -5,6 +5,7 @@ import type { Scene } from "../design/scene";
 import { DEFAULT_THEME, type Theme } from "../design/themes";
 import { api } from "./api";
 import { errorText, toError } from "./errors";
+import { setLanguage, t, type Language } from "./i18n.svelte";
 import type { AppError, Bootstrap, Build, JobEvent, Manifest, Mode, Profile, Settings, Stage, VersionKind } from "./types";
 
 const LOG_LIMIT = 3000;
@@ -169,6 +170,7 @@ class App {
     this.account = account;
     this.running = Object.fromEntries(running.map((g) => [g.target, g.gameId]));
     this.info = info;
+    setLanguage(settings.language ?? info.systemLanguage);
   }
 
   async refreshManifest() {
@@ -210,6 +212,12 @@ class App {
     this.save();
   }
 
+  setLanguage(language: Language) {
+    this.settings.language = language;
+    setLanguage(language);
+    this.save();
+  }
+
   /** Показать цвета другого режима, не переключая сам режим (настройка цветов). */
   previewLight(mode: Mode) {
     setLight(mode === "online" ? 1 : 0);
@@ -246,9 +254,9 @@ class App {
     this.account = profile;
     if (this.loginGoesOnline) this.settings.mode = "online";
     this.closeLogin();
-    let text = `Вы вошли как ${profile.name}.`;
-    if (!remembered) text += " Система не дала сохранить вход: после перезапуска понадобится войти снова.";
-    if (this.settings.mode === "offline") text += " Чтобы играть онлайн, переключите режим внизу слева.";
+    let text = t().say.signedIn(profile.name);
+    if (!remembered) text += ` ${t().say.notRemembered}`;
+    if (this.settings.mode === "offline") text += ` ${t().say.howToGoOnline}`;
     this.say(text);
     await this.saveNow();
   }
@@ -258,7 +266,7 @@ class App {
     this.account = null;
     this.settings.mode = "offline";
     setLight(0);
-    this.say("Вы вышли из аккаунта");
+    this.say(t().say.signedOut);
   }
 
   // ---- игра и загрузки ----
@@ -271,7 +279,7 @@ class App {
     await this.runJob(target, "play", async () => {
       const { disconnected } = await api.play(target);
       this.settings.lastPlayed[target] = Math.floor(Date.now() / 1000);
-      if (disconnected) this.say("Нет связи с Microsoft: на серверы с проверкой аккаунта зайти не получится.");
+      if (disconnected) this.say(t().say.disconnected);
     });
   }
 
@@ -283,7 +291,7 @@ class App {
     const done = await this.runJob(entry.target, "repair", () => api.install(entry.target, true));
     if (done) {
       delete this.crashed[entry.target];
-      this.say(`${entry.title}: файлы проверены и исправны`);
+      this.say(t().say.repaired(entry.title));
     }
   }
 
@@ -292,7 +300,7 @@ class App {
     const done = await this.runJob(LAUNCHER_JOB, "repair", async () => {
       checked = (await api.repairLauncher()).checkedVersions;
     });
-    if (done) this.say(checked ? "Лаунчер починен: все установленные версии проверены" : "Лаунчер починен: временные файлы убраны");
+    if (done) this.say(checked ? t().say.launcherRepaired : t().say.launcherCleaned);
   }
 
   async cancel(target: string) {
@@ -400,7 +408,7 @@ class App {
     });
     if (done) {
       this.save();
-      this.say(entry.build ? `Сборка «${entry.title}» в корзине` : `Версия ${entry.title} удалена`);
+      this.say(entry.build ? t().say.buildRemoved(entry.title) : t().say.versionRemoved(entry.title));
     }
     return done;
   }
@@ -418,7 +426,7 @@ class App {
       else if (!(await api.pickDataDir())) return;
       this.manifest = null;
       this.fill(await api.bootstrap());
-      this.say("Папка изменена");
+      this.say(t().say.folderChanged);
       void this.refreshManifest();
     });
   }
@@ -429,7 +437,7 @@ class App {
       if (!java) return;
       this.settings.javaPath = java.path;
       this.save();
-      this.say(`Выбрана Java ${java.major}`);
+      this.say(t().say.javaChosen(java.major));
     });
   }
 

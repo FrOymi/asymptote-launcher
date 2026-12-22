@@ -84,6 +84,11 @@ h2 { font-size: var(--text-l); line-height: 1.1; letter-spacing: 0.01em; color: 
 }
 .link:hover:not(:disabled) { text-decoration-color: currentColor; }
 
+/* Выбор одного из нескольких */
+.choice { display: flex; }
+.choice button { height: 36px; padding: 0 18px; border: 1px solid var(--edge); background: var(--glass); }
+.choice button + button { border-left: 0; }
+.choice .active { background: var(--tint); }
 .input {
   height: 40px; width: 100%; padding: 0 12px;
   background: var(--glass); border: 1px solid var(--edge); border-radius: var(--radius);

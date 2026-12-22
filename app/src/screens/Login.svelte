@@ -3,6 +3,7 @@
   import { api } from "../lib/api";
   import { app } from "../lib/app.svelte";
   import { errorText, toError } from "../lib/errors";
+  import { t } from "../lib/i18n.svelte";
   import type { AppError, DeviceCode, Profile } from "../lib/types";
   import Modal from "../ui/Modal.svelte";
 
@@ -59,36 +60,36 @@
   });
 </script>
 
-<Modal title="Вход в аккаунт" onclose={() => app.closeLogin()}>
+<Modal title={t().login.title} onclose={() => app.closeLogin()}>
   {#if error}
     <p>{errorText(error)}</p>
-    {#if error.kind === "auth_not_configured"}<p class="muted">Автору лаунчера: как подключить вход, написано в docs/MICROSOFT.md.</p>{/if}
+    {#if error.kind === "auth_not_configured"}<p class="muted">{t().login.forAuthor}</p>{/if}
     <div class="actions">
-      {#if error.kind !== "auth_not_configured"}<button class="btn solid" onclick={step === "code" ? withCode : withWindow}>Попробовать снова</button>{/if}
-      <button class="btn" onclick={() => app.closeLogin()}>Закрыть</button>
+      {#if error.kind !== "auth_not_configured"}<button class="btn solid" onclick={step === "code" ? withCode : withWindow}>{t().retry}</button>{/if}
+      <button class="btn" onclick={() => app.closeLogin()}>{t().close}</button>
     </div>
   {:else if step === "ask"}
-    <p>Microsoft просит войти заново.</p>
+    <p>{t().login.again}</p>
     <div class="actions">
-      <button class="btn solid" onclick={withWindow}>Войти</button>
-      <button class="btn" onclick={() => app.closeLogin()}>Позже</button>
+      <button class="btn solid" onclick={withWindow}>{t().login.signIn}</button>
+      <button class="btn" onclick={() => app.closeLogin()}>{t().login.later}</button>
     </div>
   {:else if step === "window"}
-    <p>Войдите в окне Microsoft.</p>
+    <p>{t().login.window}</p>
     <div class="actions">
-      <button class="btn" onclick={() => app.closeLogin()}>Отменить</button>
-      <button class="link" onclick={withCode}>Не получается? Войти по коду</button>
+      <button class="btn" onclick={() => app.closeLogin()}>{t().cancel}</button>
+      <button class="link" onclick={withCode}>{t().login.useCode}</button>
     </div>
   {:else if code}
-    <p>Введите этот код на странице Microsoft.</p>
+    <p>{t().login.enterCode}</p>
     <p class="code selectable">{code.userCode}</p>
-    {#if opened}<p class="muted">Код скопирован, вставьте его в браузере.</p>{/if}
+    {#if opened}<p class="muted">{t().login.copied}</p>{/if}
     <div class="actions">
-      <button class="btn solid" onclick={open}>{opened ? "Открыть ещё раз" : "Скопировать и открыть страницу"}</button>
-      <button class="btn" onclick={() => app.closeLogin()}>Отменить</button>
+      <button class="btn solid" onclick={open}>{opened ? t().login.openAgain : t().login.copyAndOpen}</button>
+      <button class="btn" onclick={() => app.closeLogin()}>{t().cancel}</button>
     </div>
   {:else}
-    <p class="muted">Получаем код для входа.</p>
+    <p class="muted">{t().login.gettingCode}</p>
   {/if}
 </Modal>
 
