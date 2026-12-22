@@ -22,6 +22,8 @@ export type GameId = number;
 
 export type GameEvent =
   | { event: "started"; gameId: GameId; pid: number | null; version: string }
+  // окно игры появилось на экране; если игра закрылась раньше, события не будет
+  | { event: "windowShown"; gameId: GameId }
   | { event: "log"; gameId: GameId; stream: "stdout" | "stderr"; line: string }
   // killed: игру остановили через kill; exitCode бывает null, если процесс убит сигналом
   | { event: "exited"; gameId: GameId; exitCode: number | null; killed: boolean };

@@ -57,8 +57,29 @@ fn play() {
         Ok(()) => println!("[dev] world: {}", world.display()),
         Err(err) => eprintln!("[dev] cannot create the world: {err}"),
     }
-    std::thread::sleep(Duration::from_secs(600));
+    std::thread::sleep(Duration::from_secs(4)); // настоящая игра тоже открывает окно не сразу
+    show_window();
 }
+
+/// Пустое окно вместо игры. Работает, пока игру не остановят.
+#[cfg(windows)]
+fn show_window() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    let text = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (class, title) = (text("STATIC"), text("Dev Minecraft"));
+    // SAFETY: строки живут дольше вызова, сообщения разбирает тот же поток, что создал окно.
+    unsafe {
+        let style = WS_OVERLAPPEDWINDOW | WS_VISIBLE;
+        CreateWindowExW(0, class.as_ptr(), title.as_ptr(), style, 100, 100, 640, 400, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null());
+        let mut message = std::mem::zeroed();
+        while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
+            DispatchMessageW(&message);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn show_window() {}
 
 #[tokio::main]
 async fn main() -> std::io::Result<()> {

@@ -88,7 +88,7 @@ Java: LaunchSettings.java_path → рантайм Mojang → Java из сист�
  → раскладка ассетов (обычная / virtual / map_to_resources); для последней — копия в <игра>/resources
  → launch::build_command:  classpath + переменные ${...} + аргументы по правилам  =  LaunchCommand
  → spawn_game  (stdout/stderr читаются фоновыми задачами и уходят в колбэк)
- → GameManager (если используется): следит за выходом, отдаёт события started / log / exited
+ → GameManager (если используется): следит за выходом, отдаёт события started / windowShown / log / exited
 ```
 
 ## 5. Словарь терминов Mojang

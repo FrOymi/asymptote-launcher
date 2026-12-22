@@ -27,6 +27,8 @@ tracing = "0.1"
 # Ссылки на папки без прав администратора: нужны старым версиям игры (src/launch/legacy_home.rs)
 [target.'cfg(windows)'.dependencies]
 junction = "1"
+# Узнать, что окно игры появилось (src/launch/window.rs)
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 tracing-subscriber = "0.3"

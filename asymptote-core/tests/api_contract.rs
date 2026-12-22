@@ -79,6 +79,10 @@ fn game_events_json() {
         json!({ "event": "started", "gameId": 1, "pid": 42, "version": "1.7.10" })
     );
     assert_eq!(
+        to_json(&GameEvent::WindowShown { game_id: 1 }),
+        json!({ "event": "windowShown", "gameId": 1 })
+    );
+    assert_eq!(
         to_json(&GameEvent::Log { game_id: 1, stream: LogStream::Stderr, line: "boom".into() }),
         json!({ "event": "log", "gameId": 1, "stream": "stderr", "line": "boom" })
     );
@@ -164,7 +168,7 @@ fn frontend_types_cover_every_stage_event_and_error_kind() {
         assert!(ts.contains(&format!("\"{}\"", name.as_str().unwrap())), "frontend-types.ts lacks stage {name}");
     }
 
-    for tag in ["stage", "download", "started", "log", "exited"] {
+    for tag in ["stage", "download", "started", "windowShown", "log", "exited"] {
         assert!(ts.contains(&format!("event: \"{tag}\"")), "frontend-types.ts lacks event {tag}");
     }
 

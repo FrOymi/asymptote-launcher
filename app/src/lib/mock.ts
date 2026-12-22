@@ -100,6 +100,7 @@ async function play(target: string) {
       exit(gameId, 1, false);
     }, 1500);
   }
+  else setTimeout(() => games.some((g) => g.gameId === gameId) && emit("game", { target, gameId, event: "windowShown" }), 3000);
   return { gameId, disconnected: false };
 }
 

@@ -39,10 +39,12 @@
 
   // Сцена показывает загрузку того, что выбрано (или починку лаунчера).
   const job = $derived(app.screen === "settings" ? app.jobs.launcher : app.current && app.jobs[app.current.target]);
-  $effect(() => app.scene?.setProgress(job ? app.progress(job) : null));
+  // Игра запущена, но окна ещё нет: линии сошлись, полёт к звезде продолжается.
+  const starting = $derived(app.screen !== "settings" && !!app.current && app.current.target in app.starting);
+  $effect(() => app.scene?.setProgress(starting ? 1 : job ? app.progress(job) : null));
   $effect(() => app.scene?.setLinesVisible(app.screen === "home"));
   // Пока идёт игра, видеокарта нужна ей: фон замирает.
-  $effect(() => app.scene?.setPaused(Object.keys(app.running).length > 0 || app.settings?.liveBackground === false));
+  $effect(() => app.scene?.setPaused(Object.keys(app.running).some((target) => !(target in app.starting)) || app.settings?.liveBackground === false));
 </script>
 
 <svelte:window

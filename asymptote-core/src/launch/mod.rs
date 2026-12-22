@@ -10,6 +10,7 @@
 pub(crate) mod legacy_home;
 mod log4j;
 mod process;
+pub(crate) mod window;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};

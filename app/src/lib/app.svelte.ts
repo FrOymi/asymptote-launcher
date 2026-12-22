@@ -61,6 +61,8 @@ class App {
   jobs = $state<Record<string, Job>>({});
   /** target → id игры */
   running = $state<Record<string, number>>({});
+  /** Игры, которые запущены, но своего окна ещё не показали. */
+  starting = $state<Record<string, true>>({});
   /** target → код выхода упавшей игры */
   crashed = $state<Record<string, number | null>>({});
   logs = $state.raw<Record<string, { text: string; error: boolean }[]>>({});
@@ -339,13 +341,17 @@ class App {
     const { target } = event;
     if (event.event === "started") {
       this.running[target] = event.gameId;
+      this.starting[target] = true;
       this.logs = { ...this.logs, [target]: [] };
+    } else if (event.event === "windowShown") {
+      delete this.starting[target];
     } else if (event.event === "log") {
       (this.pendingLogs[target] ??= []).push({ text: event.line, error: event.stream === "stderr" });
       // Игра печатает сотни строк в секунду: показываем их пачками.
       this.logTimer ||= window.setTimeout(() => this.flushLogs(), 200);
     } else {
       delete this.running[target];
+      delete this.starting[target];
       this.flushLogs();
       if (!event.killed && event.exitCode !== 0) this.crashed[target] = event.exitCode;
     }

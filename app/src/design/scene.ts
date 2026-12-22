@@ -362,9 +362,9 @@ export class Scene {
     else if (drifting) this.timer = window.setTimeout(() => this.wake(), 1000 / DRIFT_FPS);
   };
 
-  /** Точка схода, она же звезда: справа, на оси линий. */
+  /** Точка схода, она же звезда: справа, на оси линий. За курсором не сдвигается, как и сама звезда на небе. */
   private get focus() {
-    return { x: this.width * 0.9 - this.look.x * 6, y: (this.view.axis || this.height / 2) - this.look.y * 6 };
+    return { x: this.width * 0.9, y: this.view.axis || this.height / 2 };
   }
 
   private draw(head: number) {
@@ -391,7 +391,7 @@ export class Scene {
    *  Пока оно меняется каждый кадр (рассвет, растягивание окна), рисуется вчетверо меньше точек. */
   private drawSky(colors: Tokens) {
     const { width: w, height: h, level } = this;
-    const [fx, fy] = [w * 0.9, this.view.axis || h / 2];
+    const { x: fx, y: fy } = this.focus;
     const key = [w, h, Math.round(fy), level.toFixed(3), colors.bg, colors.accent, colors.ink].join();
     const now = performance.now();
     if (key === this.skyKey) {
@@ -524,12 +524,16 @@ export class Scene {
       const at = (star.start + this.travel * 0.22 * star.near) % 1;
       const r = at ** 1.4 * reach;
       const [cos, sin] = [Math.cos(star.angle), Math.sin(star.angle)];
-      const x = fx + cos * r - look.x * 26 * star.near;
-      const y = fy + sin * r - look.y * 26 * star.near;
+      // Сдвиг за курсором растёт с удалением: у самой звезды он нулевой, поэтому вылетают всегда точно из неё.
+      const place = (r: number) => {
+        const shift = 26 * star.near * Math.min(1, r / (reach * 0.35));
+        return [fx + cos * r - look.x * shift, fy + sin * r - look.y * shift];
+      };
+      const [x, y] = place(r);
       const size = 0.5 + 1.1 * star.near;
       // Звезда ушла, только когда за край ушёл и конец её хвоста: так она улетает за рамку, а не гаснет на ней.
       const tail = rush > 0.15 ? Math.min(r, rush * star.near * (10 + r * 0.11)) : 0;
-      const [endX, endY] = [x - cos * tail, y - sin * tail];
+      const [endX, endY] = place(r - tail);
       if (Math.max(x, endX) < -size || Math.max(y, endY) < -size || Math.min(x, endX) > w + size) continue;
       if (hidden(endX, endY)) continue;
       // Появляются из глубины постепенно и гаснут у края

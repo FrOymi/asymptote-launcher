@@ -15,6 +15,7 @@
   const entry = $derived(app.current);
   const job = $derived(entry ? app.jobs[entry.target] : undefined);
   const running = $derived(!!entry && app.running[entry.target] !== undefined);
+  const starting = $derived(!!entry && entry.target in app.starting);
   const crashed = $derived(!!entry && entry.target in app.crashed);
   const online = $derived(app.settings.mode === "online");
   const nickOk = $derived(isValidNick(app.settings.nick));
@@ -105,7 +106,7 @@
     </div>
 
     {#if running}
-      <PlayButton bind:element={button} label="В игре" disabled onclick={() => {}} />
+      <PlayButton bind:element={button} label={starting ? "Запуск" : "В игре"} disabled onclick={() => {}} />
     {:else if job}
       <PlayButton bind:element={button} label={jobText(job) === "Запускаем" ? "Запуск" : `${Math.floor(app.progress(job) * 100)}%`} disabled onclick={() => {}} />
     {:else}

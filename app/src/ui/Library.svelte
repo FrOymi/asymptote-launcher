@@ -3,6 +3,7 @@
   import { app, type Entry } from "../lib/app.svelte";
 
   function status(entry: Entry): string {
+    if (entry.target in app.starting) return "запуск";
     if (app.running[entry.target] !== undefined) return "играет";
     const job = app.jobs[entry.target];
     if (job) return `${Math.floor(app.progress(job) * 100)}%`;

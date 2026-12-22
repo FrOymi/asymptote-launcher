@@ -6,8 +6,9 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use serde::Serialize;
 use tokio::sync::oneshot;
@@ -15,7 +16,7 @@ use tokio::sync::oneshot;
 
 use crate::auth::Account;
 use crate::error::Result;
-use crate::launch::{GameLogLine, LaunchSettings, LogCallback, LogStream};
+use crate::launch::{window, GameLogLine, LaunchSettings, LogCallback, LogStream};
 use crate::mojang::resolve::ResolvedVersion;
 use crate::Core;
 
@@ -27,6 +28,8 @@ pub type GameId = u64;
 pub enum GameEvent {
     /// Процесс создан.
     Started { game_id: GameId, pid: Option<u32>, version: String },
+    /// Окно игры появилось на экране. Не приходит, если игра закрылась раньше.
+    WindowShown { game_id: GameId },
     /// Строка вывода игры.
     Log { game_id: GameId, stream: LogStream, line: String },
     /// Процесс завершился. `killed` — его остановили через `GameManager::kill`;
@@ -88,9 +91,13 @@ impl GameManager {
         let game_id = self.inner.next_id.fetch_add(1, Ordering::SeqCst) + 1;
 
         let gate: Arc<Mutex<StartGate>> = Arc::default();
+        let window_hint: Arc<AtomicBool> = Arc::default();
         let on_log: LogCallback = {
-            let (gate, sink) = (Arc::clone(&gate), Arc::clone(&on_event));
+            let (gate, sink, hint) = (Arc::clone(&gate), Arc::clone(&on_event), Arc::clone(&window_hint));
             Arc::new(move |l: GameLogLine| {
+                if window::log_hints_at_window(&l.line) {
+                    hint.store(true, Ordering::Relaxed);
+                }
                 let event = GameEvent::Log { game_id, stream: l.stream, line: l.line };
                 let mut gate = gate.lock().unwrap_or_else(|e| e.into_inner());
                 if gate.started {
@@ -115,10 +122,26 @@ impl GameManager {
             }
         }
 
-        // Фоновая задача ждёт выхода игры, убирает её из списка и сообщает об этом.
+        // Фоновая задача ждёт окна и выхода игры, убирает её из списка и сообщает об этом.
         let manager = self.clone();
         tokio::spawn(async move {
-            let (exit_code, killed) = process.wait_or_kill(kill_rx).await.unwrap_or_else(|err| {
+            let started = Instant::now();
+            let mut check = tokio::time::interval(window::CHECK_EVERY);
+            let mut shown = false;
+            let exit = process.wait_or_kill(kill_rx);
+            tokio::pin!(exit);
+            let result = loop {
+                tokio::select! {
+                    result = &mut exit => break result,
+                    _ = check.tick(), if !shown => {
+                        shown = window::is_shown(pid, started.elapsed(), window_hint.load(Ordering::Relaxed));
+                        if shown {
+                            on_event(GameEvent::WindowShown { game_id });
+                        }
+                    }
+                }
+            };
+            let (exit_code, killed) = result.unwrap_or_else(|err| {
                 tracing::warn!(%err, game_id, "waiting for the game failed");
                 (None, false)
             });

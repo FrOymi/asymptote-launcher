@@ -81,6 +81,7 @@ export type JobEvent = { target: string } & (
 );
 export type GameEvent = { target: string; gameId: number } & (
   | { event: "started"; pid: number | null; version: string }
+  | { event: "windowShown" }
   | { event: "log"; stream: "stdout" | "stderr"; line: string }
   | { event: "exited"; exitCode: number | null; killed: boolean }
 );

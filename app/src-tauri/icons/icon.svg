@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <clipPath id="tile"><rect width="512" height="512" rx="116"/></clipPath>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#16302c"/><stop offset="1" stop-color="#081211"/></linearGradient>
+    <radialGradient id="star" cx="512" cy="256" r="330" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#ffb067" stop-opacity=".5"/><stop offset=".4" stop-color="#ffb067" stop-opacity=".14"/><stop offset="1" stop-color="#ffb067" stop-opacity="0"/></radialGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".28"/><stop offset="1" stop-color="#fff" stop-opacity=".06"/></linearGradient>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect width="512" height="512" fill="url(#sky)"/>
+    <rect width="512" height="512" fill="url(#star)"/>
+    <path d="M128.0 -60.7L131.0 -37.1L134.0 -17.1L137.0 -0.0L140.0 14.8L143.0 27.8L146.0 39.2L149.0 49.4L152.0 58.5L155.0 66.7L158.0 74.1L161.0 80.9L164.0 87.0L167.0 92.7L170.0 97.9L173.0 102.6L176.0 107.1L179.0 111.2L182.0 115.0L185.0 118.6L188.0 122.0L191.0 125.1L194.0 128.0L197.0 130.8L200.0 133.4L210.0 141.2L220.0 147.7L230.0 153.2L240.0 158.0L250.0 162.1L260.0 165.8L270.0 169.0L280.0 171.9L290.0 174.5L300.0 176.8L310.0 179.0L320.0 180.9L330.0 182.7L340.0 184.3L350.0 185.8L360.0 187.2L370.0 188.4L380.0 189.6L390.0 190.7L400.0 191.8L410.0 192.7L420.0 193.7L430.0 194.5L440.0 195.3L450.0 196.1L460.0 196.8L470.0 197.5L480.0 198.1L490.0 198.8L500.0 199.3L510.0 199.9L520.0 200.4L530.0 200.9" fill="none" stroke="#ffb067" stroke-width="42" stroke-linejoin="round"/>
+    <path d="M128.0 572.7L131.0 549.1L134.0 529.1L137.0 512.0L140.0 497.2L143.0 484.2L146.0 472.8L149.0 462.6L152.0 453.5L155.0 445.3L158.0 437.9L161.0 431.1L164.0 425.0L167.0 419.3L170.0 414.1L173.0 409.4L176.0 404.9L179.0 400.8L182.0 397.0L185.0 393.4L188.0 390.0L191.0 386.9L194.0 384.0L197.0 381.2L200.0 378.6L210.0 370.8L220.0 364.3L230.0 358.8L240.0 354.0L250.0 349.9L260.0 346.2L270.0 343.0L280.0 340.1L290.0 337.5L300.0 335.2L310.0 333.0L320.0 331.1L330.0 329.3L340.0 327.7L350.0 326.2L360.0 324.8L370.0 323.6L380.0 322.4L390.0 321.3L400.0 320.2L410.0 319.3L420.0 318.3L430.0 317.5L440.0 316.7L450.0 315.9L460.0 315.2L470.0 314.5L480.0 313.9L490.0 313.2L500.0 312.7L510.0 312.1L520.0 311.6L530.0 311.1" fill="none" stroke="#8fd8c5" stroke-width="42" stroke-linejoin="round"/>
+  </g>
+  <rect x="4" y="4" width="504" height="504" rx="112" fill="none" stroke="url(#rim)" stroke-width="8"/>
+</svg>

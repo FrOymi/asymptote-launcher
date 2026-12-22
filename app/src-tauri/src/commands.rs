@@ -237,6 +237,9 @@ fn on_game_event(app: &AppHandle, game: &Running, event: GameEvent) {
     match &event {
         GameEvent::Started { game_id, .. } => {
             lock(&state.running).insert(*game_id, game.clone());
+        }
+        // Прячемся, только когда игру уже видно: до этого лаунчер показывает, что запуск идёт.
+        GameEvent::WindowShown { .. } => {
             if let Some(window) = window.filter(|_| hide) {
                 let _ = window.hide();
             }
