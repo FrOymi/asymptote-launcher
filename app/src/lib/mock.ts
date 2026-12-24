@@ -155,7 +155,7 @@ const commands: Record<string, (args: any) => unknown> = {
   bootstrap: async (): Promise<Bootstrap> => ({
     settings, library: { installed, builds }, manifest: makeManifest(), account, running: games,
     dataDir: settings.dataDir ?? "C:\\Users\\Froymi\\AppData\\Local\\AsymptoteLauncher", nonAsciiPath: false, microsoftReady: true,
-    totalMemoryMb: 16384, recommendedMemoryMb: 4096, os: "windows", systemLanguage: navigator.language.startsWith("ru") ? "ru" : "en", appVersion: "0.12.1",
+    totalMemoryMb: 16384, recommendedMemoryMb: 4096, os: "windows", systemLanguage: navigator.language.startsWith("ru") ? "ru" : "en", appVersion: "0.12.2",
   }),
   refresh_versions: () => makeManifest(),
   loader_choices: async (a): Promise<LoaderChoice[]> => {

@@ -131,7 +131,7 @@ const ru = {
     /** Дальше идёт ник */
     signedInAs: "Вы вошли как",
     otherAccount: "Войти в другой аккаунт", signOut: "Выйти",
-    accountNote: "Аккаунт нужен для игры онлайн.", signIn: "Войти через Microsoft",
+    accountNote: "Войдите, если у вас куплен Minecraft.", signIn: "Войти через Microsoft",
     legal: "Не является продуктом Mojang или Microsoft.",
   },
 

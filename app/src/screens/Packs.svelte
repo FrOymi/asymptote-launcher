@@ -43,7 +43,7 @@
   {#snippet search()}
     <!-- svelte-ignore a11y_autofocus -->
     <input class="input" type="search" placeholder={t().add.searchPacks} aria-label={t().add.searchPacks} bind:value={packs.query} oninput={() => restart()} autofocus autocomplete="off" spellcheck="false" />
-    <select class="input game" aria-label={t().add.gameVersion} bind:value={packs.gameVersion} onchange={() => restart(true)}>
+    <select class="input" aria-label={t().add.gameVersion} bind:value={packs.gameVersion} onchange={() => restart(true)}>
       <option value="">{t().add.anyGame}</option>
       {#each games as game (game.id)}<option value={game.id}>{game.id}</option>{/each}
     </select>
@@ -100,7 +100,6 @@
 </Catalog>
 
 <style>
-  .game { flex: none; width: 228px; } /* ровно над полями справа */
   #pack-version { height: 58px; }
   #pack-version::picker(select) { width: anchor-size(width); }
   #pack-version option { padding-block: 6px; }

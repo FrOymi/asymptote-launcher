@@ -27,7 +27,8 @@
     display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 292px; column-gap: 0;
   }
   .head { grid-column: 1 / -1; display: grid; gap: 18px; padding: 0 32px 18px 0; }
-  .search { display: flex; gap: 32px; }
+  /* Поле кончается там же, где список под ним, на обеих вкладках */
+  .search { display: grid; grid-template-columns: minmax(0, 1fr) 228px; gap: 32px; }
   .kinds { display: flex; gap: clamp(18px, 2.3vw, 26px); }
   .kinds button { white-space: nowrap; font: 420 clamp(36px, 4.2vw, var(--text-xl)) / 48px var(--font-display); color: var(--muted); }
   .kinds button:hover, .kinds .active { color: var(--ink); }

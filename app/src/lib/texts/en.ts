@@ -122,7 +122,7 @@ const en: Texts = {
     animation: "Animation", intro: "Play the intro on startup", animations: "Turn on animations", animationsNote: "Turn off if the launcher is slow.",
     signedInAs: "You are signed in as",
     otherAccount: "Use another account", signOut: "Sign out",
-    accountNote: "You need an account to play online.", signIn: "Sign in with Microsoft",
+    accountNote: "Sign in if you own Minecraft.", signIn: "Sign in with Microsoft",
     legal: "Not a Mojang or Microsoft product.",
   },
 
