@@ -21,7 +21,8 @@
   const version = $derived(offered.find((v) => v.id === picked) ?? offered.find((v) => v.stable) ?? offered[0] ?? null);
   const defaultName = $derived([...(packs.chosen?.title ?? "")].slice(0, NAME_LIMIT).join("").trim());
 
-  const versionText = (v: PackVersion) => [v.name, [...v.loaders.map((l) => LOADERS[l]), v.gameVersion].join(" ")].join(", ");
+  /** Например, «Fabric 26.1.2» */
+  const madeFor = (v: PackVersion) => [...v.loaders.map((l) => LOADERS[l]), v.gameVersion].join(" ");
 
   if (!site.found.length) site.start(true);
 
@@ -42,8 +43,6 @@
   {#snippet search()}
     <!-- svelte-ignore a11y_autofocus -->
     <input class="input" type="search" placeholder={t().add.searchPacks} aria-label={t().add.searchPacks} bind:value={packs.query} oninput={() => restart()} autofocus autocomplete="off" spellcheck="false" />
-  {/snippet}
-  {#snippet filters()}
     <select class="input game" aria-label={t().add.gameVersion} bind:value={packs.gameVersion} onchange={() => restart(true)}>
       <option value="">{t().add.anyGame}</option>
       {#each games as game (game.id)}<option value={game.id}>{game.id}</option>{/each}
@@ -59,12 +58,19 @@
       {:else if packs.versions && !version}
         <p>{t().add.noVersions}</p>
       {:else}
-        <label class="muted" for="pack-version">{t().add.packVersion}</label>
-        <select id="pack-version" class="input" disabled={!version} value={version?.id ?? ""} onchange={(e) => (picked = e.currentTarget.value)}>
-          {#each offered as v (v.id)}<option value={v.id}>{versionText(v)}</option>{:else}<option value="">{t().add.searching}</option>{/each}
-        </select>
         <label class="muted" for="pack-name">{t().add.buildName}</label>
         <input id="pack-name" class="input" bind:value={name} maxlength={NAME_LIMIT} placeholder={defaultName} autocomplete="off" />
+        <label class="muted" for="pack-version">{t().add.packVersion}</label>
+        <select id="pack-version" class="input" disabled={!version} value={version?.id ?? ""} title={version?.name} onchange={(e) => (picked = e.currentTarget.value)}>
+          <!-- Своя кнопка: в поле длинное название обрезается, в списке видно целиком -->
+          <button type="button">
+            <span class="picked">
+              <span class="cut">{version?.name ?? t().add.searching}</span>
+              {#if version}<span class="cut muted small">{madeFor(version)}</span>{/if}
+            </span>
+          </button>
+          {#each offered as v (v.id)}<option value={v.id}><span class="both"><span>{v.name}</span> <span class="muted small">{madeFor(v)}</span></span></option>{:else}<option value="">{t().add.searching}</option>{/each}
+        </select>
         <button class="btn solid" disabled={!version}>{t().add.download}</button>
       {/if}
     {:else}
@@ -94,9 +100,15 @@
 </Catalog>
 
 <style>
-  .game { width: 260px; }
-  h2 { font: 420 44px / 1 var(--font-display); overflow-wrap: anywhere; }
-  .link { align-self: flex-start; margin-bottom: 14px; }
+  .game { flex: none; width: 228px; } /* ровно над полями справа */
+  #pack-version { height: 58px; }
+  #pack-version::picker(select) { width: anchor-size(width); }
+  #pack-version option { padding-block: 6px; }
+  .picked, .both { flex: 1; min-width: 0; display: grid; text-align: left; line-height: 1.35; }
+  .both { overflow-wrap: anywhere; }
+  .cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  h2 { font: 420 40px / 1 var(--font-display); overflow-wrap: anywhere; }
+  .link { align-self: flex-start; margin-bottom: 4px; }
   .list { overflow-y: auto; border-top: 1px solid var(--edge); margin-left: -16px; padding-bottom: 16px; }
   .row { display: flex; align-items: center; gap: 16px; width: 100%; padding: 12px 16px; text-align: left; }
   .row:hover { background: var(--glass); }

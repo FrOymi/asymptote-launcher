@@ -130,8 +130,9 @@
         <div><button class="btn" onclick={() => app.openLogin(false)}>{t().settings.signIn}</button></div>
       {/if}
     </div>
-    <p class="small muted">Asymptote {app.info.appVersion}. {t().settings.legal}</p>
   </div>
+
+  <p class="legal small muted">Asymptote {app.info.appVersion}. {t().settings.legal}</p>
 </section>
 
 <style>
@@ -139,6 +140,7 @@
   .part { max-width: 600px; padding-bottom: 44px; scroll-margin-top: 0; }
   .field { display: grid; gap: 14px; margin-top: 36px; }
   .part + .part { border-top: 1px solid var(--edge); padding-top: 36px; }
+  .legal { max-width: 600px; border-top: 1px solid var(--edge); padding-top: 18px; }
   .note { display: block; margin-top: 2px; font-size: var(--text-s); color: var(--muted); }
   .pair { display: flex; align-items: center; gap: 14px; }
   .pair .input { width: 110px; }

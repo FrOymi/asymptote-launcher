@@ -152,6 +152,7 @@
   .list { overflow-y: auto; border-top: 1px solid var(--edge); margin-left: -16px; }
   .list:focus-visible { outline-offset: -2px; }
   .row { display: grid; grid-template-columns: 1fr auto 150px; gap: 16px; align-items: center; width: 100%; padding: 0 16px; text-align: left; }
+  @media (max-width: 1000px) { .row { grid-template-columns: 1fr auto auto; gap: 10px; } }
   .row:hover { background: var(--glass); }
   .active, .active:hover { background: linear-gradient(90deg, var(--tint-strong), var(--glass)); box-shadow: inset 1px 0 var(--accent); }
   .active .muted { color: inherit; }

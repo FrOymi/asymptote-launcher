@@ -106,6 +106,7 @@ select.input option { background: var(--bg); color: var(--ink); }
   select.input::picker(select) {
     position-try-order: normal; max-height: 300px; margin: 4px 0; padding: 4px; background: var(--panel); color: var(--ink);
     border: 1px solid var(--edge); border-radius: var(--radius);
+    scrollbar-width: thin; scrollbar-color: var(--line) transparent;
   }
   select.input option { min-height: 34px; padding: 0 8px; background: none; border-radius: var(--radius); outline: 0; }
   select.input option:is(:hover, :focus-visible):not(:disabled) { background: var(--hover); }

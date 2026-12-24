@@ -155,7 +155,7 @@ const commands: Record<string, (args: any) => unknown> = {
   bootstrap: async (): Promise<Bootstrap> => ({
     settings, library: { installed, builds }, manifest: makeManifest(), account, running: games,
     dataDir: settings.dataDir ?? "C:\\Users\\Froymi\\AppData\\Local\\AsymptoteLauncher", nonAsciiPath: false, microsoftReady: true,
-    totalMemoryMb: 16384, recommendedMemoryMb: 4096, os: "windows", systemLanguage: navigator.language.startsWith("ru") ? "ru" : "en", appVersion: "0.12.0",
+    totalMemoryMb: 16384, recommendedMemoryMb: 4096, os: "windows", systemLanguage: navigator.language.startsWith("ru") ? "ru" : "en", appVersion: "0.12.1",
   }),
   refresh_versions: () => makeManifest(),
   loader_choices: async (a): Promise<LoaderChoice[]> => {
@@ -220,7 +220,7 @@ const commands: Record<string, (args: any) => unknown> = {
   },
   pack_versions: async (): Promise<PackVersion[]> => {
     await sleep(500);
-    return ["26.1", "1.21.11", "1.21.1", "1.20.1"].map((gameVersion, i) => ({ id: gameVersion, name: `${4 - i}.0.0`, gameVersion, loaders: ["fabric"], stable: i > 0 }));
+    return ["26.1", "1.21.11", "1.21.1", "1.20.1"].map((gameVersion, i) => ({ id: gameVersion, name: i === 1 ? "Better Modpack 2.3.7-alpha.1 for Minecraft 1.21.11 with Fabric Loader" : `${4 - i}.0.0`, gameVersion, loaders: ["fabric"], stable: i > 0 }));
   },
   create_pack: (a) => {
     const build: Build = {

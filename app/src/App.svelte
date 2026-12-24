@@ -59,7 +59,7 @@
 </script>
 
 <svelte:window
-  onkeydown={(e) => e.key === "Escape" && !app.loginOpen && app.screen !== "home" && (app.screen = "home")}
+  onkeydown={(e) => e.key === "Escape" && !(e.target as Element).closest("option") /* закрывают выпадающий список */ && !app.loginOpen && app.screen !== "home" && (app.screen = "home")}
   oncontextmenu={(e) => !(e.target as Element).closest("input, .selectable") && e.preventDefault()}
 />
 
