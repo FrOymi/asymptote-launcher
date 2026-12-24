@@ -66,13 +66,13 @@ pub struct InstalledContent {
 }
 
 #[derive(Deserialize)]
-struct Hits {
-    hits: Vec<Hit>,
-    total_hits: u64,
+pub(super) struct Hits {
+    pub hits: Vec<Hit>,
+    pub total_hits: u64,
 }
 
 #[derive(Deserialize)]
-struct Hit {
+pub(super) struct Hit {
     project_id: String,
     #[serde(default)]
     slug: String,
@@ -87,39 +87,43 @@ struct Hit {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-struct Version {
-    project_id: String,
+pub(super) struct Version {
     #[serde(default)]
-    version_type: String,
+    pub id: String,
+    pub project_id: String,
     #[serde(default)]
-    date_published: String,
+    pub version_number: String,
+    #[serde(default)]
+    pub version_type: String,
+    #[serde(default)]
+    pub date_published: String,
     #[serde(default)]
     loaders: Vec<String>,
     #[serde(default)]
-    game_versions: Vec<String>,
+    pub game_versions: Vec<String>,
     #[serde(default)]
-    files: Vec<VersionFile>,
+    pub files: Vec<VersionFile>,
     #[serde(default)]
     dependencies: Vec<Dependency>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
-struct VersionFile {
-    url: String,
-    filename: String,
+pub(super) struct VersionFile {
+    pub url: String,
+    pub filename: String,
     #[serde(default)]
-    primary: bool,
-    size: u64,
-    hashes: Hashes,
+    pub primary: bool,
+    pub size: u64,
+    pub hashes: Hashes,
 }
 
 #[derive(Debug, Clone, Deserialize)]
-struct Hashes {
-    sha1: String,
+pub(super) struct Hashes {
+    pub sha1: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
-struct Dependency {
+pub(super) struct Dependency {
     project_id: Option<String>,
     version_id: Option<String>,
     dependency_type: String,
@@ -160,7 +164,7 @@ fn site_type(kind: ContentKind) -> &'static str {
     }
 }
 
-fn checked_id(id: &str) -> Result<&str> {
+pub(super) fn checked_id(id: &str) -> Result<&str> {
     let good = !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
     if good { Ok(id) } else { Err(CoreError::InvalidName(id.to_string())) }
 }
@@ -171,12 +175,12 @@ pub fn project_page(kind: ContentKind, id: &str) -> Result<String> {
 }
 
 impl Modrinth {
-    fn url(&self, path: &str, query: &[(&str, String)]) -> Result<String> {
+    pub(super) fn url(&self, path: &str, query: &[(&str, String)]) -> Result<String> {
         let address = format!("{}{path}", self.api);
         Url::parse_with_params(&address, query).map(Into::into).map_err(|_| CoreError::InvalidManifest(format!("bad address {address}")))
     }
 
-    async fn get<T: serde::de::DeserializeOwned>(&self, client: &Client, url: String) -> Result<T> {
+    pub(super) async fn get<T: serde::de::DeserializeOwned>(&self, client: &Client, url: String) -> Result<T> {
         Ok(serde_json::from_slice(&fetch_bytes_with_retry(client, &url, 3).await?)?)
     }
 
@@ -190,26 +194,15 @@ impl Modrinth {
             facets.push(loaders.iter().map(|loader| format!("categories:{loader}")).collect());
         }
         let query = query.trim();
-        let index = if query.is_empty() { "downloads" } else { "relevance" };
-        let search = |facets: Vec<Vec<String>>, limit: u32| async move {
-            let url = self.url("/search", &[
-                ("query", query.to_string()),
-                ("index", index.to_string()),
-                ("offset", offset.to_string()),
-                ("limit", limit.to_string()),
-                ("facets", serde_json::to_string(&facets)?),
-            ])?;
-            self.get::<Hits>(client, url).await
-        };
         if query.is_empty() || offset > 0 {
-            let page = search(facets, PAGE).await?;
+            let page = self.hits(client, query, &facets, offset, PAGE).await?;
             return Ok(SearchPage { found: page.hits.into_iter().map(FoundProject::from).collect(), total: page.total_hits });
         }
 
         // Проект могли искать по имени, а он не подходит сюда. Молча показать вместо него дополнения к нему — запутать.
-        let (page, anywhere) = tokio::join!(search(facets, PAGE), search(any, 5));
+        let (page, anywhere) = tokio::join!(self.hits(client, query, &facets, 0, PAGE), self.hits(client, query, &any, 0, 5));
         let mut page = page?;
-        page.hits.sort_by_key(|hit| !hit.is_named(query)); // точное название — первым, остальное в порядке сайта
+        page.exact_first(query, offset);
         let unsuitable = match anywhere.map(|all| all.hits.into_iter().next()) {
             Ok(Some(top)) if top.is_about(query) && !page.hits.iter().any(|hit| hit.project_id == top.project_id || hit.is_named(query)) => {
                 match self.elsewhere(client, place, kind, &top.project_id).await {
@@ -224,6 +217,18 @@ impl Modrinth {
         };
         let total = page.total_hits;
         Ok(SearchPage { found: unsuitable.into_iter().chain(page.hits.into_iter().map(FoundProject::from)).collect(), total })
+    }
+
+    pub(super) async fn hits(&self, client: &Client, query: &str, facets: &[Vec<String>], offset: u32, limit: u32) -> Result<Hits> {
+        let query = query.trim();
+        let url = self.url("/search", &[
+            ("query", query.to_string()),
+            ("index", if query.is_empty() { "downloads" } else { "relevance" }.to_string()),
+            ("offset", offset.to_string()),
+            ("limit", limit.to_string()),
+            ("facets", serde_json::to_string(facets)?),
+        ])?;
+        self.get(client, url).await
     }
 
     /// Куда проект всё-таки можно поставить. Ближе всего та же версия игры с другим загрузчиком, затем тот же загрузчик.
@@ -554,6 +559,21 @@ fn turn_off_broken(place: &ContentPlace, mut files: Vec<PathBuf>) -> Result<()> 
         let ids = needs::provided(place, &super::files(place, ContentKind::Mods)?);
         let Some(at) = files.iter().position(|file| !needs::missing(place, file, &ids).is_empty()) else { return Ok(()) };
         set_enabled(place, &file_name(&files.remove(at)), false)?;
+    }
+}
+
+impl Hits {
+    /// На первой странице точное название — первым, остальное в порядке сайта.
+    pub fn exact_first(&mut self, query: &str, offset: u32) {
+        if offset == 0 {
+            self.hits.sort_by_key(|hit| !hit.is_named(query));
+        }
+    }
+}
+
+impl Version {
+    pub fn made_for(&self, loader: LoaderKind) -> bool {
+        self.loaders.iter().any(|name| name == site_name(loader))
     }
 }
 

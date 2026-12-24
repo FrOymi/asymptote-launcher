@@ -1,7 +1,7 @@
 // Поддельная программа для браузера: позволяет менять дизайн без Rust и без скачивания игры.
 // Ведёт себя как настоящая (загрузка идёт, игра запускается, вход проходит), но ничего не сохраняет.
 
-import type { Bootstrap, Build, ContentItem, ContentKind, FoundProject, GameEvent, JobEvent, LoaderChoice, Manifest, Settings, Stage, VersionKind } from "./types";
+import type { Bootstrap, Build, ContentItem, ContentKind, FoundProject, GameEvent, JobEvent, LoaderChoice, Manifest, PackVersion, Settings, Stage, VersionKind } from "./types";
 
 type Handler = (payload: unknown) => void;
 const handlers: Record<string, Set<Handler>> = { job: new Set(), game: new Set() };
@@ -44,8 +44,8 @@ let settings: Settings = {
 };
 let installed = ["1.21.11", "1.12.2", "1.7.10"];
 let builds: Build[] = [
-  { id: "tehno", name: "Технологии и поезда", versionId: "1.12.2", loader: { kind: "forge", version: "14.23.5.2859" }, maxMemoryMb: 6144, createdAt: now - 900_000, installed: true },
-  { id: "s-druzyami", name: "С друзьями", versionId: "1.21.11", loader: null, maxMemoryMb: null, createdAt: now - 500_000, installed: true },
+  { id: "tehno", name: "Технологии и поезда", versionId: "1.12.2", loader: { kind: "forge", version: "14.23.5.2859" }, pack: null, maxMemoryMb: 6144, createdAt: now - 900_000, installed: true },
+  { id: "s-druzyami", name: "С друзьями", versionId: "1.21.11", loader: null, pack: null, maxMemoryMb: null, createdAt: now - 500_000, installed: true },
 ];
 let account: Bootstrap["account"] = null;
 let games: { gameId: number; target: string }[] = [];
@@ -60,6 +60,7 @@ async function download(target: string, repair: boolean) {
   if ((build ? build.installed : installed.includes(id)) && !repair) return;
   cancelled.delete(target);
   const stages: [Stage, number, number][] = [["coreFiles", 64, 74e6], ["assets", 3860, 412e6], ["javaRuntime", 310, 128e6]];
+  if (build?.pack && !build.pack.ready) stages.unshift(["modpack", 180, 320e6]);
   if (build?.loader) stages.push(["modLoader", 6, 0]);
   emit("job", { target, event: "stage", stage: "resolvingVersion" });
   await sleep(300);
@@ -73,6 +74,7 @@ async function download(target: string, repair: boolean) {
       emit("job", { target, event: "download", doneFiles: Math.round(totalFiles * part), totalFiles, doneBytes: totalBytes * part, totalBytes });
     }
   }
+  if (build?.pack) Object.assign(build, { loader: { kind: "fabric", version: "0.19.2" }, pack: { ...build.pack, ready: true } });
   if (build) build.installed = true;
   else if (!installed.includes(id)) installed = [...installed, id].sort();
 }
@@ -142,13 +144,18 @@ const site = (kind: ContentKind): FoundProject[] => Array.from({ length: 47 }, (
   };
 });
 
+const PACKS: FoundProject[] = ["Fabulously Optimized", "Cobblemon Official Modpack [Fabric]", "Better MC [FABRIC] - BMC2", "Sodium Plus", "Prominence II: Hasturian Era, a Very Long Modpack Name"].map((title, i) => ({
+  id: `pack-${i}`, title, author: "demo", icon: null, elsewhere: null, downloads: Math.round(2e7 / (i + 1) ** 2),
+  description: "A simple modpack that brings performance, adventure and beautiful graphics together. ".repeat(1 + (i % 3)),
+}));
+
 let loginAborted = false;
 
 const commands: Record<string, (args: any) => unknown> = {
   bootstrap: async (): Promise<Bootstrap> => ({
     settings, library: { installed, builds }, manifest: makeManifest(), account, running: games,
     dataDir: settings.dataDir ?? "C:\\Users\\Froymi\\AppData\\Local\\AsymptoteLauncher", nonAsciiPath: false, microsoftReady: true,
-    totalMemoryMb: 16384, recommendedMemoryMb: 4096, os: "windows", systemLanguage: navigator.language.startsWith("ru") ? "ru" : "en", appVersion: "0.11.1",
+    totalMemoryMb: 16384, recommendedMemoryMb: 4096, os: "windows", systemLanguage: navigator.language.startsWith("ru") ? "ru" : "en", appVersion: "0.12.0",
   }),
   refresh_versions: () => makeManifest(),
   loader_choices: async (a): Promise<LoaderChoice[]> => {
@@ -163,7 +170,7 @@ const commands: Record<string, (args: any) => unknown> = {
   kill_game: (a) => exit(a.gameId, null, true),
   delete_version: (a) => void (installed = installed.filter((id) => id !== a.id)),
   create_build: (a) => {
-    const build = { id: `build-${Date.now()}`, name: a.name, versionId: a.versionId, loader: a.loader, maxMemoryMb: null, createdAt: Date.now() / 1000, installed: !a.loader && installed.includes(a.versionId) };
+    const build = { id: `build-${Date.now()}`, name: a.name, versionId: a.versionId, loader: a.loader, pack: null, maxMemoryMb: null, createdAt: Date.now() / 1000, installed: !a.loader && installed.includes(a.versionId) };
     builds = [...builds, build];
     return build;
   },
@@ -205,6 +212,25 @@ const commands: Record<string, (args: any) => unknown> = {
   },
   shader_mod: () => ({ id: "mods-2", name: "Oculus" }),
   open_project: () => undefined,
+  search_packs: async (a) => {
+    await sleep(400);
+    if (a.query === "offline") return fail("network");
+    const found = PACKS.filter((p) => p.title.toLowerCase().includes(a.query.trim().toLowerCase()));
+    return { found: found.slice(a.offset, a.offset + 20), total: found.length };
+  },
+  pack_versions: async (): Promise<PackVersion[]> => {
+    await sleep(500);
+    return ["26.1", "1.21.11", "1.21.1", "1.20.1"].map((gameVersion, i) => ({ id: gameVersion, name: `${4 - i}.0.0`, gameVersion, loaders: ["fabric"], stable: i > 0 }));
+  },
+  create_pack: (a) => {
+    const build: Build = {
+      id: `build-${Date.now()}`, name: a.name, versionId: a.version, loader: null, pack: { project: "pack", version: a.version, ready: false },
+      maxMemoryMb: null, createdAt: Date.now() / 1000, installed: false,
+    };
+    builds = [...builds, build];
+    return build;
+  },
+  open_pack: () => undefined,
   repair_launcher: async () => {
     for (let i = 0; i < installed.length; i++) await download("launcher", true);
     return { checkedVersions: installed.length, removedLeftovers: 2 };

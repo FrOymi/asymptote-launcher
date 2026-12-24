@@ -2,8 +2,9 @@
 
 import { api } from "./api";
 import type { App, Entry } from "./app.svelte";
-import { errorText, toError } from "./errors";
+import { errorText } from "./errors";
 import { t } from "./i18n.svelte";
+import { SiteSearch } from "./search.svelte";
 import type { ContentItem, ContentKind, FoundProject, InstalledContent, ShaderMod } from "./types";
 
 /** Моды и шейдеры без загрузчика не работают, поэтому обычной версии остаются ресурспаки. */
@@ -16,10 +17,7 @@ export class Content {
   query = $state("");
   /** `null` — ещё читаем папку. */
   items = $state.raw<ContentItem[] | null>(null);
-  found = $state.raw<FoundProject[]>([]);
-  total = $state(0);
-  searching = $state(false);
-  failure = $state<string | null>(null);
+  readonly site = new SiteSearch((offset) => api.searchContent(this.target, this.kind, this.query, offset));
   /** Id проектов сайта, которые уже стоят. */
   have = $state.raw<string[]>([]);
   /** Мод, без которого шейдеры не заработают. `null` — он есть или не нужен. */
@@ -28,9 +26,6 @@ export class Content {
   dropping = $state(false);
 
   private target = "";
-  private timer = 0;
-  /** Растёт с каждым новым поиском: ответ на прежний запрос не должен затереть новый. */
-  private turn = 0;
 
   constructor(private app: App) {}
 
@@ -46,8 +41,8 @@ export class Content {
     if (kind !== this.kind) this.items = null;
     Object.assign(this, { kind, onSite, query, have: [], shaderMod: null });
     void this.reload();
-    if (onSite) this.search(true);
-    else this.turn++;
+    if (onSite) this.site.start(true);
+    else this.site.stop();
   }
 
   /** Перечитывает папку: файлы могли добавить и мимо лаунчера. */
@@ -68,43 +63,6 @@ export class Content {
     if (!this.onSite) return;
     const have = await api.installedProjects(target, kind).catch(() => null);
     if (have && actual()) this.have = have;
-  }
-
-  /** Новый поиск. Пока печатают, ждём паузы. */
-  search(now = false) {
-    clearTimeout(this.timer);
-    this.turn++;
-    this.searching = true;
-    this.failure = null;
-    if (now) Object.assign(this, { found: [], total: 0 });
-    this.timer = window.setTimeout(() => void this.load(0), now ? 0 : 350);
-  }
-
-  more() {
-    if (!this.searching && !this.failure && this.found.length < this.total) void this.load(this.found.length);
-  }
-
-  private async load(offset: number) {
-    const turn = this.turn;
-    this.searching = true;
-    this.failure = null;
-    try {
-      const page = await api.searchContent(this.target, this.kind, this.query, offset);
-      if (turn !== this.turn) return;
-      // Пока листают, список на сайте может сдвинуться и прислать то же самое ещё раз.
-      const known = new Set(offset ? this.found.map((p) => p.id) : []);
-      const fresh = page.found.filter((p) => !known.has(p.id));
-      this.found = offset ? [...this.found, ...fresh] : fresh;
-      this.total = page.found.length ? page.total : this.found.length;
-    } catch (e) {
-      if (turn === this.turn) this.failure = errorText(toError(e));
-    } finally {
-      if (turn === this.turn) this.searching = false;
-    }
-  }
-
-  retry() {
-    void this.load(this.found.length);
   }
 
   private key = (id: string) => `${this.target}/${id}`;

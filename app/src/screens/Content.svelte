@@ -20,11 +20,11 @@
   });
 
   function onscroll() {
-    if (content.onSite && list && list.scrollTop + list.clientHeight > list.scrollHeight - 400) content.more();
+    if (content.onSite && list && list.scrollTop + list.clientHeight > list.scrollHeight - 400) content.site.more();
   }
   // Высокое окно вмещает больше одной страницы: прокрутки не будет, а продолжение нужно.
   $effect(() => {
-    if (content.found.length) onscroll();
+    if (content.site.found.length) onscroll();
   });
   function top() {
     if (list) list.scrollTop = 0;
@@ -46,7 +46,7 @@
     </div>
     <input
       class="input" type="search" bind:value={content.query} placeholder={t().content.search} aria-label={t().content.search} autocomplete="off" spellcheck="false"
-      oninput={() => (top(), content.onSite && content.search())}
+      oninput={() => (top(), content.onSite && content.site.start())}
     />
     <div class="choice">
       <button class={{ active: !content.onSite }} aria-pressed={!content.onSite} onclick={() => (top(), content.show(content.kind, false))}>{t().content.here}</button>
@@ -69,7 +69,7 @@
     {/if}
 
     {#if content.onSite}
-      {#each content.found as project (project.id)}
+      {#each content.site.found as project (project.id)}
         {const progress = $derived(content.progress(project.id))}
         <div class="row found">
           {#if project.icon}<img src={project.icon} alt="" loading="lazy" />{:else}<span class="blank"></span>{/if}
@@ -89,12 +89,12 @@
           {/if}
         </div>
       {/each}
-      {#if content.failure}
-        <p class="note">{content.failure}</p>
-        <button class="btn again" onclick={() => content.retry()}>{t().retry}</button>
-      {:else if content.searching}
-        {#if !content.found.length}<p class="note muted">{t().content.searching}</p>{/if}
-      {:else if !content.found.length}
+      {#if content.site.failure}
+        <p class="note">{content.site.failure}</p>
+        <button class="btn again" onclick={() => content.site.retry()}>{t().retry}</button>
+      {:else if content.site.searching}
+        {#if !content.site.found.length}<p class="note muted">{t().content.searching}</p>{/if}
+      {:else if !content.site.found.length}
         <p class="note">{t().content.notFound}</p>
       {/if}
     {:else}

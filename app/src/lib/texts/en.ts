@@ -35,7 +35,7 @@ const en: Texts = {
     neverPlayed: "not played yet",
     stages: {
       resolvingVersion: "Preparing the file list", coreFiles: "Game files", assets: "Sounds and resources", natives: "System libraries",
-      javaRuntime: "Java for this version", modLoader: "Mod loader", done: "Starting",
+      javaRuntime: "Java for this version", modLoader: "Mod loader", modpack: "Modpack mods and settings", done: "Starting",
     },
     stopping: "Stopping the download",
     waiting: "Waiting for another download to finish",
@@ -54,7 +54,10 @@ const en: Texts = {
   log: { title: (what) => `${what} log`, copy: "Copy", copied: "Log copied" },
 
   add: {
-    title: "Add version", search: "Search, e.g. 1.20", searchLabel: "Search versions", list: "Versions",
+    title: "Add version", tabs: { versions: "Versions", packs: "Modpacks" },
+    searchPacks: "Find a modpack", gameVersion: "Game version", anyGame: "Any game version", choosePack: "Choose a modpack from the list.",
+    openPage: "Open on Modrinth", packVersion: "Modpack version", versionsFailed: "The modpack versions did not load.", noVersions: "This modpack has no files to download.",
+    search: "Search, e.g. 1.20", searchLabel: "Search versions", list: "Versions",
     filters: { release: "Releases", snapshot: "Snapshots", old_beta: "Beta", old_alpha: "Alpha", other: "Other" },
     installed: "installed",
     failed: "The version list did not load. Check your internet.",
@@ -180,6 +183,7 @@ const en: Texts = {
     unsupported_content: "Use .jar mods or .zip archives with resource packs or shaders.",
     mods_need_loader: "Mods only work in an instance with a mod loader.",
     nothing_suitable: "The site has no file for this game version.",
+    broken_modpack: "Could not read the modpack file. Try another version of it.",
     busy: "A download or a game is in progress. Wait for it to finish and try again.",
     trash: "Could not move to the Recycle Bin. The files may be open in another program.",
     auth_not_configured: "Microsoft sign-in is not set up in this copy of the launcher.",

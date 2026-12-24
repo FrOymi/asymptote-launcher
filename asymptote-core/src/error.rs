@@ -76,6 +76,9 @@ pub enum CoreError {
     #[error("project '{0}' has no suitable file")]
     NothingSuitable(String),
 
+    #[error("invalid modpack: {0}")]
+    BrokenModpack(String),
+
     #[error("Microsoft sign-in failed: {0}")]
     Auth(AuthFailure),
 
@@ -155,6 +158,7 @@ impl CoreError {
             CoreError::UnsupportedContent(_) => "unsupported_content",
             CoreError::ModsNeedLoader => "mods_need_loader",
             CoreError::NothingSuitable(_) => "nothing_suitable",
+            CoreError::BrokenModpack(_) => "broken_modpack",
             CoreError::Auth(failure) => failure.kind(),
             CoreError::Cancelled => "cancelled",
         }

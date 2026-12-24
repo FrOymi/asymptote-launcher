@@ -11,6 +11,8 @@ use serde::Serialize;
 #[serde(rename_all = "camelCase")]
 pub enum InstallStage {
     ResolvingVersion,
+    /// Моды и настройки готовой сборки.
+    Modpack,
     CoreFiles,
     Assets,
     Natives,

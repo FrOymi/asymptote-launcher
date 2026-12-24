@@ -12,6 +12,11 @@ pub(super) fn provided(place: &ContentPlace, files: &[PathBuf]) -> HashSet<Strin
     enabled.flat_map(|path| describe::read_mod(path).provides(place.loaders())).collect()
 }
 
+/// Sinytra Connector запускает моды Fabric на Forge и NeoForge.
+pub(super) fn runs_fabric(present: &HashSet<String>) -> bool {
+    ["connector", "connectormod"].iter().any(|id| present.contains(*id))
+}
+
 pub(super) fn missing(place: &ContentPlace, path: &Path, present: &HashSet<String>) -> Vec<String> {
     let file = describe::read_mod(path);
     let own = file.provides(place.loaders());

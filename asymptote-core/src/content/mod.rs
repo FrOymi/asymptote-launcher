@@ -4,6 +4,7 @@
 //! и удалять руками, а поиск сам узнаёт уже поставленное по SHA1 (`modrinth.rs`).
 
 mod describe;
+pub mod modpack;
 pub mod modrinth;
 mod needs;
 
@@ -104,11 +105,19 @@ pub struct ContentItem {
 /// Что лежит в папке, по алфавиту. Папки у ресурспаков и шейдеров тоже считаются.
 pub fn list(place: &ContentPlace, kind: ContentKind) -> Result<Vec<ContentItem>> {
     let paths = files(place, kind)?;
-    let present = if kind == ContentKind::Mods { needs::provided(place, &paths) } else { Default::default() };
+    let present = if kind == ContentKind::Mods {
+        describe::read_ahead(&paths);
+        needs::provided(place, &paths)
+    } else {
+        Default::default()
+    };
     let mut items: Vec<ContentItem> = paths
         .iter()
         .map(|path| ContentItem { missing: needs::missing(place, path, &present), ..item(place, kind, path) })
         .collect();
+    if needs::runs_fabric(&present) {
+        items.iter_mut().filter(|item| item.wrong_loader == Some(LoaderKind::Fabric)).for_each(|item| item.wrong_loader = None);
+    }
     items.sort_by_cached_key(|item| (item.name.to_lowercase(), item.file.clone()));
     Ok(items)
 }

@@ -124,6 +124,21 @@ pub(super) fn read_mod(path: &Path) -> Arc<ModFile> {
     file
 }
 
+/// Читает моды заранее в несколько потоков: в больших сборках их сотни.
+pub(super) fn read_ahead(paths: &[PathBuf]) {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let threads = std::thread::available_parallelism().map_or(2, |n| n.get().min(6)).min(paths.len());
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                while let Some(path) = paths.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                    read_mod(path);
+                }
+            });
+        }
+    });
+}
+
 fn read<R: Read + Seek>(archive: &mut Archive<R>, depth: u32) -> ModFile {
     let mut about = Vec::new();
     about.extend(json(archive, "quilt.mod.json").map(|json| quilt(&json)));

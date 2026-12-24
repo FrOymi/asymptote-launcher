@@ -7,7 +7,7 @@
     if (entry.target in app.starting) return t().library.starting;
     if (app.running[entry.target] !== undefined) return t().library.running;
     const job = app.jobs[entry.target];
-    if (job) return `${Math.floor(app.progress(job) * 100)}%`;
+    if (job) return `${Math.floor(job.progress * 100)}%`;
     if (entry.build) return entry.versionId;
     return entry.installed ? "" : t().library.notInstalled;
   }

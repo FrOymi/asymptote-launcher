@@ -118,7 +118,7 @@
     {#if running}
       <PlayButton bind:element={button} label={starting ? t().home.starting : t().home.inGame} disabled onclick={() => {}} />
     {:else if job}
-      <PlayButton bind:element={button} label={jobText(job) === t().home.stages.done ? t().home.starting : `${Math.floor(app.progress(job) * 100)}%`} disabled onclick={() => {}} />
+      <PlayButton bind:element={button} label={jobText(job) === t().home.stages.done ? t().home.starting : `${Math.floor(job.progress * 100)}%`} disabled onclick={() => {}} />
     {:else}
       <PlayButton bind:element={button} label={t().home.play} onclick={play} />
     {/if}

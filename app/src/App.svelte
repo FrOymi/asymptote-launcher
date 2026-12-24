@@ -13,6 +13,7 @@
   import Home from "./screens/Home.svelte";
   import Login from "./screens/Login.svelte";
   import SettingsNav from "./screens/SettingsNav.svelte";
+  import Packs from "./screens/Packs.svelte";
   import Settings from "./screens/Settings.svelte";
   import Library from "./ui/Library.svelte";
   import ModeSwitch from "./ui/ModeSwitch.svelte";
@@ -49,7 +50,7 @@
   const job = $derived(app.screen === "settings" ? app.jobs.launcher : app.current && app.jobs[app.current.target]);
   // Игра запущена, но окна ещё нет: линии сошлись, полёт к звезде продолжается.
   const starting = $derived(app.screen !== "settings" && !!app.current && app.current.target in app.starting);
-  $effect(() => app.scene?.setProgress(starting ? 1 : job ? app.progress(job) : null));
+  $effect(() => app.scene?.setProgress(starting ? 1 : job ? job.progress : null));
   $effect(() => app.scene?.setLinesVisible(app.screen === "home"));
   // Пока идёт игра, видеокарта нужна ей: фон замирает, и только по линиям тихо течёт свет.
   const playing = $derived(app.screen === "home" && !!app.current && app.current.target in app.running && !starting);
@@ -78,7 +79,7 @@
       <ModeSwitch />
     </aside>
     <main>
-      {#if app.screen === "home"}<Home />{:else if app.screen === "content"}<Content />{:else if app.screen === "add"}<AddVersion />{:else}<Settings />{/if}
+      {#if app.screen === "home"}<Home />{:else if app.screen === "content"}<Content />{:else if app.screen === "add"}{#if app.addTab === "packs"}<Packs />{:else}<AddVersion />{/if}{:else}<Settings />{/if}
     </main>
   </div>
   {#if shown && app.loginOpen}<Login />{/if}

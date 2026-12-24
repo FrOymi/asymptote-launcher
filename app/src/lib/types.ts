@@ -29,6 +29,15 @@ export interface LoaderChoice {
   recommended: string | null;
 }
 
+/** Версия готовой сборки */
+export interface PackVersion {
+  id: string;
+  name: string;
+  gameVersion: string;
+  loaders: LoaderKind[];
+  stable: boolean;
+}
+
 /** Сборка: своя папка с мирами и модами поверх общей версии. */
 export interface Build {
   id: string;
@@ -36,6 +45,8 @@ export interface Build {
   versionId: string;
   /** `null` — игра без модов */
   loader: Loader | null;
+  /** Готовая сборка с сайта. Пока `ready: false`, её загрузчик ещё неизвестен */
+  pack: { project: string; version: string; ready: boolean } | null;
   maxMemoryMb: number | null;
   createdAt: number;
   /** Всё скачано, можно играть */
@@ -129,7 +140,7 @@ export interface Bootstrap {
   appVersion: string;
 }
 
-export type Stage = "resolvingVersion" | "coreFiles" | "assets" | "natives" | "javaRuntime" | "modLoader" | "done";
+export type Stage = "resolvingVersion" | "coreFiles" | "assets" | "natives" | "javaRuntime" | "modLoader" | "modpack" | "done";
 export type JobEvent = { target: string } & (
   | { event: "stage"; stage: Stage }
   | { event: "download"; doneFiles: number; totalFiles: number; doneBytes: number; totalBytes: number }

@@ -485,6 +485,7 @@ async fn with_loader(core: &Core, id: &str) -> AnyResult<String> {
         name: String::new(),
         version_id: game.to_string(),
         loader: Some(asymptote_core::Loader { kind, version }),
+        pack: None,
         max_memory_mb: None,
         created_at: 0,
     };

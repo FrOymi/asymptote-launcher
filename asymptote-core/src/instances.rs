@@ -9,6 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use crate::content::modpack::Modpack;
 use crate::error::{CoreError, IoContext, Result};
 use crate::loaders::Loader;
 use crate::mojang::manifest::VersionManifest;
@@ -32,6 +33,9 @@ pub struct Instance {
     /// Загрузчик модов; `None` — игра без модов.
     #[serde(default)]
     pub loader: Option<Loader>,
+    /// Готовая сборка с сайта; `None` — собрана самим игроком.
+    #[serde(default)]
+    pub pack: Option<Modpack>,
     /// Своя память для сборки; `None` — как в общих настройках.
     #[serde(default)]
     pub max_memory_mb: Option<u32>,
@@ -41,6 +45,11 @@ pub struct Instance {
 }
 
 impl Instance {
+    /// Содержимое готовой сборки ещё не скачано.
+    pub fn is_pending(&self) -> bool {
+        self.pack.as_ref().is_some_and(|pack| !pack.ready)
+    }
+
     /// Какую версию из `versions/` запускать.
     pub fn launch_id(&self) -> String {
         self.loader.as_ref().map_or_else(|| self.version_id.clone(), |loader| loader.version_id(&self.version_id))
@@ -87,7 +96,7 @@ pub fn get(paths: &LauncherPaths, id: &str) -> Result<Instance> {
     Ok(instance)
 }
 
-pub fn create(paths: &LauncherPaths, name: &str, version_id: &str, loader: Option<Loader>) -> Result<Instance> {
+pub fn create(paths: &LauncherPaths, name: &str, version_id: &str, loader: Option<Loader>, pack: Option<Modpack>) -> Result<Instance> {
     let name = checked_name(name)?;
     checked_file_name(version_id.to_string()).map_err(|_| CoreError::InvalidName(version_id.to_string()))?;
     loader.as_ref().map_or(Ok(()), Loader::check)?;
@@ -109,9 +118,13 @@ pub fn create(paths: &LauncherPaths, name: &str, version_id: &str, loader: Optio
         n += 1;
     };
     let created_at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    let instance = Instance { id, name, version_id: version_id.to_string(), loader, max_memory_mb: None, created_at };
-    store::write_json(&description(paths, &instance.id), &instance)?;
+    let instance = Instance { id, name, version_id: version_id.to_string(), loader, pack, max_memory_mb: None, created_at };
+    save(paths, &instance)?;
     Ok(instance)
+}
+
+pub(crate) fn save(paths: &LauncherPaths, instance: &Instance) -> Result<()> {
+    store::write_json(&description(paths, &instance.id), instance)
 }
 
 /// Меняет имя и память. Версия и папка остаются прежними.
@@ -119,7 +132,7 @@ pub fn update(paths: &LauncherPaths, id: &str, name: &str, max_memory_mb: Option
     let mut instance = get(paths, id)?;
     instance.name = checked_name(name)?;
     instance.max_memory_mb = max_memory_mb;
-    store::write_json(&description(paths, &instance.id), &instance)?;
+    save(paths, &instance)?;
     Ok(instance)
 }
 
@@ -171,16 +184,16 @@ mod tests {
     fn same_version_and_name_can_be_used_many_times() {
         let dir = tempfile::tempdir().unwrap();
         let paths = LauncherPaths::new(dir.path());
-        let a = create(&paths, "Моя сборка", "1.21.4", None).unwrap();
-        let b = create(&paths, "Моя сборка", "1.21.4", None).unwrap();
+        let a = create(&paths, "Моя сборка", "1.21.4", None, None).unwrap();
+        let b = create(&paths, "Моя сборка", "1.21.4", None, None).unwrap();
         assert_eq!((a.id.as_str(), b.id.as_str()), ("moya-sborka", "moya-sborka-2"));
         assert_eq!(list(&paths).unwrap().len(), 2);
 
         let loader = Loader { kind: crate::loaders::LoaderKind::Fabric, version: "0.19.2".into() };
-        let c = create(&paths, "С модами", "1.21.4", Some(loader)).unwrap();
+        let c = create(&paths, "С модами", "1.21.4", Some(loader), None).unwrap();
         assert_eq!((a.launch_id().as_str(), c.launch_id().as_str()), ("1.21.4", "1.21.4-fabric-0.19.2"));
         assert_eq!(get(&paths, &c.id).unwrap(), c);
-        assert!(create(&paths, "x", "1.21.4", Some(Loader { kind: crate::loaders::LoaderKind::Forge, version: "../1".into() })).is_err());
+        assert!(create(&paths, "x", "1.21.4", Some(Loader { kind: crate::loaders::LoaderKind::Forge, version: "../1".into() }), None).is_err());
 
         let renamed = update(&paths, &a.id, "Другая", Some(6144)).unwrap();
         assert_eq!((renamed.id, renamed.name), (a.id, "Другая".to_string()));
@@ -193,11 +206,11 @@ mod tests {
         assert_eq!(slug("我的世界"), "build");
         let dir = tempfile::tempdir().unwrap();
         let paths = LauncherPaths::new(dir.path());
-        assert_ne!(create(&paths, "Default", "1.0", None).unwrap().id, "default");
+        assert_ne!(create(&paths, "Default", "1.0", None, None).unwrap().id, "default");
         std::fs::create_dir_all(paths.version_dir("25w03a")).unwrap();
-        assert_eq!(create(&paths, "25w03a", "25w03a", None).unwrap().id, "25w03a-2");
-        assert!(matches!(create(&paths, "  ", "1.0", None), Err(CoreError::InvalidName(_))));
-        assert!(matches!(create(&paths, "x", "../1", None), Err(CoreError::InvalidName(_))));
+        assert_eq!(create(&paths, "25w03a", "25w03a", None, None).unwrap().id, "25w03a-2");
+        assert!(matches!(create(&paths, "  ", "1.0", None, None), Err(CoreError::InvalidName(_))));
+        assert!(matches!(create(&paths, "x", "../1", None, None), Err(CoreError::InvalidName(_))));
         assert!(matches!(get(&paths, ".."), Err(CoreError::InvalidName(_))));
     }
 }

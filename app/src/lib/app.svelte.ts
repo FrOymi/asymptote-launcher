@@ -7,6 +7,7 @@ import { DEFAULT_THEME, type Theme } from "../design/themes";
 import { api, win } from "./api";
 import { Content } from "./content.svelte";
 import { errorText, toError } from "./errors";
+import { Packs } from "./packs.svelte";
 import { setLanguage, t, type Language } from "./i18n.svelte";
 import type {
   AppError, Bootstrap, Build, ContentKind, JobEvent, Loader, LoaderChoice, Manifest, Mode, Profile, Settings, Stage, VersionKind,
@@ -23,12 +24,16 @@ export interface Job {
   stage: Stage;
   doneBytes: number;
   totalBytes: number;
+  /** Доля всей работы. Только растёт: этап может качать в несколько заходов. */
+  progress: number;
   /** Доля файлов: у части этапов размер заранее неизвестен. */
   files: number;
   /** Байт в секунду. */
   speed: number;
   /** Программа взялась за загрузку. Пока `false`, она может ждать своей очереди: версии ставятся по одной. */
   started: boolean;
+  /** Сначала качается содержимое готовой сборки, потом сама игра. */
+  pack: boolean;
   cancelling: boolean;
 }
 
@@ -45,6 +50,7 @@ export interface Entry {
 /** Доля каждого этапа в общей полосе: иначе полоса трижды начиналась бы с нуля. */
 const STAGES: Record<Stage, [from: number, to: number]> = {
   resolvingVersion: [0, 0.02],
+  modpack: [0.04, 1], // доля от PACK_SHARE
   coreFiles: [0.02, 0.3],
   assets: [0.3, 0.75],
   natives: [0.75, 0.76],
@@ -53,11 +59,16 @@ const STAGES: Record<Stage, [from: number, to: number]> = {
   done: [1, 1],
 };
 
+/** Какую часть общей полосы занимает содержимое готовой сборки. */
+const PACK_SHARE = 0.5;
+
 export const LAUNCHER_JOB = "launcher";
 
 export class App {
   ready = $state(false);
   screen = $state<Screen>("home");
+  /** Вкладка в «Добавить версию» */
+  addTab = $state<"versions" | "packs">("versions");
   settings = $state<Settings>(null!);
   info = $state<Omit<Bootstrap, "settings" | "library" | "manifest" | "account" | "running">>(null!);
   manifest = $state.raw<Manifest | null>(null);
@@ -83,6 +94,7 @@ export class App {
   loginExpired = $state(false);
 
   readonly content = new Content(this);
+  readonly packs = new Packs(this);
   scene: Scene | null = null;
   private loaders: Record<string, LoaderChoice[]> = {};
   private toastTimer = 0;
@@ -142,10 +154,12 @@ export class App {
     this.save();
   }
 
-  progress(job: Job): number {
+  private progress(job: Job): number {
     const [from, to] = STAGES[job.stage];
     const part = job.totalBytes > 0 ? Math.min(1, job.doneBytes / job.totalBytes) : job.files;
-    return from + (to - from) * part;
+    const share = from + (to - from) * part;
+    if (job.stage === "modpack") return share * PACK_SHARE;
+    return job.pack ? PACK_SHARE + share * (1 - PACK_SHARE) : share;
   }
 
   // ---- старт ----
@@ -341,7 +355,7 @@ export class App {
 
   async runJob(target: string, kind: Job["kind"], work: () => Promise<void>): Promise<boolean> {
     if (this.jobs[target]) return false;
-    this.jobs[target] = { kind, stage: "resolvingVersion", doneBytes: 0, totalBytes: 0, files: 0, speed: 0, started: false, cancelling: false };
+    this.jobs[target] = { kind, stage: "resolvingVersion", doneBytes: 0, totalBytes: 0, files: 0, speed: 0, started: false, progress: 0, pack: false, cancelling: false };
     const done = await this.attempt(work);
     delete this.jobs[target];
     delete this.speedMark[target];
@@ -354,13 +368,16 @@ export class App {
     if (!job) return;
     job.started = true;
     if (event.event === "stage") {
+      if (event.stage === "modpack") job.pack = true;
       Object.assign(job, { stage: event.stage, doneBytes: 0, totalBytes: 0, files: 0 });
       delete this.speedMark[event.target];
+      job.progress = Math.max(job.progress, this.progress(job));
       return;
     }
     job.doneBytes = event.doneBytes;
     job.totalBytes = event.totalBytes;
     job.files = event.totalFiles ? event.doneFiles / event.totalFiles : 0;
+    job.progress = Math.max(job.progress, this.progress(job));
     const now = performance.now();
     const mark = this.speedMark[event.target];
     if (!mark) this.speedMark[event.target] = { at: now, bytes: event.doneBytes };
@@ -414,14 +431,21 @@ export class App {
 
   /** Добавляет версию или, если задано имя, новую сборку, и начинает загрузку. */
   async add(versionId: string, name: string, loader: Loader | null) {
-    let target = `v:${versionId}`;
-    if (name.trim()) {
-      const created = await this.attempt(async () => {
-        target = `b:${(await api.createBuild(name, versionId, loader)).id}`;
-        await this.refreshLibrary();
-      });
-      if (!created) return;
-    }
+    if (name.trim()) await this.addBuild(() => api.createBuild(name, versionId, loader));
+    else await this.open(`v:${versionId}`);
+  }
+
+  async addBuild(create: () => Promise<{ id: string }>) {
+    let target = "";
+    const created = await this.attempt(async () => {
+      target = `b:${(await create()).id}`;
+      await this.refreshLibrary();
+    });
+    if (created) await this.open(target);
+  }
+
+  /** Показывает версию или сборку и докачивает её, если нужно. */
+  private async open(target: string) {
     this.select(target);
     if (!this.current?.installed) await this.install(target);
   }

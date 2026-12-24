@@ -10,6 +10,7 @@ export type InstallStage =
   | "assets"           // звуки, языки и т.д.
   | "natives"          // распаковка нативных библиотек (старые версии)
   | "javaRuntime"      // скачивание Java от Mojang (только если её ещё нет)
+  | "modpack"          // моды и настройки готовой сборки
   | "modLoader"        // Forge и NeoForge собирают свои файлы
   | "done";
 
@@ -56,6 +57,7 @@ export type CoreErrorKind =
   | "unsupported_content"   // файл не похож ни на мод, ни на ресурспак, ни на шейдеры
   | "mods_need_loader"
   | "nothing_suitable"      // на сайте нет файла для этой версии игры
+  | "broken_modpack"
   // вход через Microsoft
   | "auth_not_configured"
   | "auth_app_not_approved"
@@ -103,8 +105,19 @@ export interface Instance {
   name: string;
   versionId: string;             // версия игры
   loader: Loader | null;         // null — игра без модов
+  // готовая сборка с Modrinth; ready: false — содержимое ещё не скачано, загрузчик неизвестен
+  pack: { project: string; version: string; ready: boolean } | null;
   maxMemoryMb: number | null;
   createdAt: number;             // секунды с 1970 года
+}
+
+/** Версия готовой сборки. */
+export interface PackVersion {
+  id: string;
+  name: string;
+  gameVersion: string;
+  loaders: LoaderKind[];
+  stable: boolean;               // не альфа и не бета
 }
 
 export interface LoaderChoice {

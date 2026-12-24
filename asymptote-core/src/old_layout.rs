@@ -240,7 +240,7 @@ mod tests {
     fn builds_are_not_touched_and_unknown_owner_waits() {
         let dir = tempfile::tempdir().unwrap();
         let paths = LauncherPaths::new(dir.path());
-        let build = instances::create(&paths, "25w03a", "1.21.4", None).unwrap();
+        let build = instances::create(&paths, "25w03a", "1.21.4", None, None).unwrap();
         world(paths.instance_dir(SHARED).join("saves/Snapshot"), Some(&build.id));
         separate(&paths, &[], &[], no_trash).unwrap();
         assert!(paths.instance_dir(SHARED).join("saves/Snapshot").is_dir(), "no version to give it to yet");

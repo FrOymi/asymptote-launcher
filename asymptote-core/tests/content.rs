@@ -222,6 +222,13 @@ fn list_shows_what_mods_lack() {
     set_enabled(&forge, "c.jar", false).unwrap();
     assert_eq!(missing_of(&forge)[0].1, ["b", "other"], "a disabled mod helps nobody");
 
+    // Мод для Fabric на Forge чужой, пока нет Connector, который такие моды запускает.
+    save(&mods, "f.jar", &fabric_mod("F"));
+    let foreign = || list(&forge, ContentKind::Mods).unwrap().into_iter().filter(|item| item.wrong_loader.is_some()).count();
+    assert_eq!(foreign(), 1);
+    save(&mods, "full.jar", &forge_mod("full", &[], &[("mod.jar", forge_mod("connector", &[], &[]))]));
+    assert_eq!(foreign(), 0);
+
     let fabric = ContentPlace { game_dir: root.path().join("fabric"), loader: Some(LoaderKind::Fabric), ..forge };
     let about = json!({ "id": "m", "depends": { "minecraft": "*", "fabricloader": "*", "java": ">=17", "fabric-events-v0": "*", "fabric": "*", "lib": "*" } });
     save(&fabric.dir(ContentKind::Mods), "m.jar", &zip(&[("fabric.mod.json", &about.to_string())]));

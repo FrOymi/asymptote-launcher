@@ -4,11 +4,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use asymptote_core::content;
+use asymptote_core::content::{self, modpack};
 use asymptote_core::{
     AuthFailure, CancellationToken, ContentItem, ContentKind, ContentPlace, CoreError, DeviceCode, GameEvent, GameEventCallback, GameId, Instance, Loader,
     LoaderChoice, MicrosoftSession, PlayerProfile,
-    InstalledContent, ProgressCallback, ProgressEvent, RepairReport, SearchPage, ShaderMod, VersionManifest,
+    InstalledContent, PackVersion, ProgressCallback, ProgressEvent, RepairReport, SearchPage, ShaderMod, VersionManifest,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -57,6 +57,15 @@ impl Target {
             }
         };
         Ok(ContentPlace { game_dir: self.game_dir(state)?, game_version, loader })
+    }
+
+    /// Докачивает содержимое готовой сборки, если его ещё нет: до этого неизвестно, какой загрузчик ставить.
+    async fn complete(&self, state: &AppState, job: &Job<'_>, app: &AppHandle) -> AppResult<()> {
+        if let Self::Build(id) = self {
+            let core = state.core();
+            core.install_pack(core.instance(id)?, job.progress(app), job.cancel.clone()).await?;
+        }
+        Ok(())
     }
 
     /// Id версии для установки и запуска (у сборки с модами он свой) и память, заданная сборке.
@@ -169,7 +178,7 @@ pub struct Bootstrap {
 
 fn read_library(state: &AppState) -> AppResult<Library> {
     let core = state.core();
-    let builds = core.instances()?.into_iter().map(|build| LibraryBuild { installed: core.is_installed(&build.launch_id()), build }).collect();
+    let builds = core.instances()?.into_iter().map(|build| LibraryBuild { installed: !build.is_pending() && core.is_installed(&build.launch_id()), build }).collect();
     Ok(Library { installed: core.installed_versions()?, builds })
 }
 
@@ -240,10 +249,11 @@ pub async fn play(app: AppHandle, state: State<'_, AppState>, target: String) ->
     let what = Target::parse(&target)?;
     let job = Job::start(&state, &target)?;
     let game_dir = what.game_dir(&state)?;
-    let (version_id, build_memory) = what.version(&state)?;
     if lock(&state.running).values().any(|running| *running == target) {
         return Err(AppError::busy("already running"));
     }
+    what.complete(&state, &job, &app).await?;
+    let (version_id, build_memory) = what.version(&state)?;
     let core = state.core();
     let (account, disconnected) = state.account().await?;
     let version = core.ensure_installed(&version_id, job.progress(&app), job.cancel.clone()).await?;
@@ -301,6 +311,7 @@ fn on_game_event(app: &AppHandle, target: &str, event: GameEvent) {
 pub async fn install(app: AppHandle, state: State<'_, AppState>, target: String, repair: bool) -> AppResult<()> {
     let what = Target::parse(&target)?;
     let job = Job::start(&state, &target)?;
+    what.complete(&state, &job, &app).await?;
     let (version_id, _) = what.version(&state)?;
     if repair && version_is_running(&state, &version_id)? {
         return Err(AppError::busy("the version is running"));
@@ -489,6 +500,31 @@ pub async fn shader_mod(state: State<'_, AppState>, target: String) -> AppResult
 #[tauri::command(async)]
 pub fn open_project(app: AppHandle, kind: ContentKind, project: String) -> AppResult<()> {
     let url = content::modrinth::project_page(kind, &project)?;
+    app.opener().open_url(url, None::<&str>).map_err(|err| AppError::new("io", err.to_string()))
+}
+
+// ---- готовые сборки ----
+
+#[tauri::command]
+pub async fn search_packs(state: State<'_, AppState>, query: String, game_version: Option<String>, offset: u32) -> AppResult<SearchPage> {
+    Ok(state.core().search_packs(&query, game_version.as_deref(), offset).await?)
+}
+
+#[tauri::command]
+pub async fn pack_versions(state: State<'_, AppState>, project: String) -> AppResult<Vec<PackVersion>> {
+    Ok(state.core().pack_versions(&project).await?)
+}
+
+/// Создаёт сборку без содержимого: его скачает `install` или `play`.
+#[tauri::command]
+pub async fn create_pack(state: State<'_, AppState>, version: String, name: String) -> AppResult<Instance> {
+    Ok(state.core().create_pack(&version, &name).await?)
+}
+
+/// Страница готовой сборки в браузере.
+#[tauri::command(async)]
+pub fn open_pack(app: AppHandle, project: String) -> AppResult<()> {
+    let url = modpack::pack_page(&project)?;
     app.opener().open_url(url, None::<&str>).map_err(|err| AppError::new("io", err.to_string()))
 }
 

@@ -125,7 +125,11 @@ fn content_json() {
 #[test]
 fn build_and_loader_json() {
     let build: Instance = serde_json::from_value(json!({ "id": "a", "name": "A", "versionId": "1.21.1" })).unwrap();
-    assert_eq!(build.loader, None, "old descriptions have no loader");
+    assert_eq!((&build.loader, &build.pack), (&None, &None), "old descriptions have neither");
+    let pack = asymptote_core::Modpack { project: "p".into(), version: "v".into(), ready: false };
+    assert_eq!(to_json(&pack), json!({ "project": "p", "version": "v", "ready": false }));
+    let version = asymptote_core::PackVersion { id: "v".into(), name: "1.0".into(), game_version: "1.21.1".into(), loaders: vec![LoaderKind::Forge], stable: true };
+    assert_eq!(to_json(&version), json!({ "id": "v", "name": "1.0", "gameVersion": "1.21.1", "loaders": ["forge"], "stable": true }));
     let loader = Loader { kind: LoaderKind::NeoForge, version: "21.1.77".into() };
     let value = to_json(&Instance { loader: Some(loader), ..build });
     assert_eq!(value["loader"], json!({ "kind": "neoforge", "version": "21.1.77" }));
@@ -198,6 +202,7 @@ fn frontend_types_cover_every_stage_event_and_error_kind() {
         InstallStage::Natives,
         InstallStage::JavaRuntime,
         InstallStage::ModLoader,
+        InstallStage::Modpack,
         InstallStage::Done,
     ] {
         let name = to_json(&stage);
@@ -212,6 +217,7 @@ fn frontend_types_cover_every_stage_event_and_error_kind() {
         CoreError::Io(std::io::Error::from(std::io::ErrorKind::NotFound)),
         CoreError::IoAt { path: "x".into(), source: std::io::Error::from(std::io::ErrorKind::NotFound) },
         CoreError::NoDataDir,
+        CoreError::BrokenModpack("x".into()),
         CoreError::VersionNotFound("x".into()),
         CoreError::InvalidManifest("x".into()),
         CoreError::Unsupported("x".into()),

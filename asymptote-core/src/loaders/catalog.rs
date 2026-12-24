@@ -102,6 +102,19 @@ impl Catalog {
         Ok(Some((versions, advised)))
     }
 
+    /// Номер в том виде, в каком он записан в Maven: в готовых сборках у Forge и NeoForge нет версии игры.
+    pub async fn full_version(&self, client: &Client, endpoints: &LoaderEndpoints, kind: LoaderKind, game_version: &str, version: &str) -> String {
+        let same = |full: &&String| {
+            let short = full.strip_suffix(&format!("-{game_version}")).or(full.strip_prefix(&format!("{game_version}-")));
+            full.as_str() == version || short == Some(version)
+        };
+        let list = match kind {
+            LoaderKind::Forge | LoaderKind::NeoForge => self.versions(client, endpoints, kind, game_version).await.ok().flatten(),
+            _ => None,
+        };
+        list.and_then(|(versions, _)| versions.iter().find(same).cloned()).unwrap_or_else(|| version.to_string())
+    }
+
     async fn get(&self, client: &Client, url: &str) -> Result<LoaderList> {
         if let Some((at, body)) = self.lock().get(url) {
             if at.elapsed() < FRESH {

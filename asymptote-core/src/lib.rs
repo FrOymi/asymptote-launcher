@@ -52,6 +52,7 @@ use serde::Serialize;
 
 pub use auth::microsoft::{AuthEndpoints, BrowserLogin, DeviceCode, MicrosoftAuth, MicrosoftSession, PlayerProfile};
 pub use auth::{is_valid_username, Account};
+pub use content::modpack::{Modpack, PackVersion};
 pub use content::modrinth::{Elsewhere, FoundProject, InstalledContent, SearchPage, ShaderMod};
 pub use content::{ContentItem, ContentKind, ContentPlace};
 pub use download::{DownloadTask, Downloader, VerifyMode};
@@ -284,6 +285,29 @@ impl Core {
         self.modrinth.shader_mod(&self.http, place).await
     }
 
+    // ---- готовые сборки ----
+
+    /// `game_version` — только для этой версии игры.
+    pub async fn search_packs(&self, query: &str, game_version: Option<&str>, offset: u32) -> Result<SearchPage> {
+        self.modrinth.search_packs(&self.http, query, game_version, offset).await
+    }
+
+    /// Версии готовой сборки от новых к старым.
+    pub async fn pack_versions(&self, project: &str) -> Result<Vec<PackVersion>> {
+        self.modrinth.pack_versions(&self.http, project).await
+    }
+
+    /// Создаёт сборку по версии с сайта. Содержимое скачает `install_pack`.
+    pub async fn create_pack(&self, version: &str, name: &str) -> Result<Instance> {
+        self.modrinth.create_pack(&self.http, &self.paths, version, name).await
+    }
+
+    /// Скачивает содержимое готовой сборки, если его ещё нет. Возвращает её с уже известным загрузчиком.
+    pub async fn install_pack(&self, build: Instance, progress: ProgressCallback, cancel: CancellationToken) -> Result<Instance> {
+        let loaders = (&self.loader_catalog, &self.loader_endpoints);
+        self.modrinth.install_pack(&self.downloader, &self.paths, loaders, build, &progress, &cancel).await
+    }
+
     // ---- загрузчики модов ----
 
     /// Какие загрузчики модов есть для версии игры. Сайт, который не ответил, виден по пустому списку версий.
@@ -509,7 +533,7 @@ impl Core {
 
     /// Новая сборка со своей папкой. Сама игра ставится отдельно (`ensure_installed`).
     pub fn create_instance(&self, name: &str, version_id: &str, loader: Option<Loader>) -> Result<Instance> {
-        instances::create(&self.paths, name, version_id, loader)
+        instances::create(&self.paths, name, version_id, loader, None)
     }
 
     pub fn update_instance(&self, id: &str, name: &str, max_memory_mb: Option<u32>) -> Result<Instance> {

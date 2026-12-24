@@ -5,6 +5,7 @@
   import { t } from "../lib/i18n.svelte";
   import { LOADERS, loaderName } from "../lib/loaders";
   import type { Filter, LoaderChoice, LoaderKind, VersionKind } from "../lib/types";
+  import Catalog from "../ui/Catalog.svelte";
   import Check from "../ui/Check.svelte";
 
   const FILTERS: { key: keyof Filter; kind: VersionKind }[] = [
@@ -85,40 +86,17 @@
   }
 </script>
 
-<section>
-  <div class="head">
-    <h1>{t().add.title}</h1>
+<Catalog onadd={add}>
+  {#snippet search()}
     <!-- svelte-ignore a11y_autofocus -->
     <input class="input" type="search" placeholder={t().add.search} bind:value={query} oninput={reset} {onkeydown} autofocus aria-label={t().add.searchLabel} />
-    <div class="filters">
-      {#each FILTERS as f (f.key)}
-        <Check bind:checked={app.settings.filter[f.key]} onchange={() => (reset(), app.save())}>{t().add.filters[f.kind]}</Check>
-      {/each}
-    </div>
-  </div>
-
-  <div class="list" bind:this={list} bind:clientHeight={height} onscroll={() => (scroll = list!.scrollTop)} {onkeydown} role="listbox" tabindex="0" aria-label={t().add.list}>
-    {#if found.length}
-      <div style:height="{found.length * ROW}px" style:padding-top="{first * ROW}px">
-        {#each visible as v (v.id)}
-          <button class={["row", { active: chosen === v.id }]} role="option" aria-selected={chosen === v.id} tabindex="-1" style:height="{ROW}px" onclick={() => (chosen = v.id)}>
-            <span class="id">{v.id}</span>
-            <span class={["muted small", { have: app.installed.includes(v.id) }]}>{app.installed.includes(v.id) ? t().add.installed : v.type === "release" ? "" : t().kinds[v.type].toLowerCase()}</span>
-            <span class="muted date">{v.releaseTime ? formatDate(v.releaseTime) : ""}</span>
-          </button>
-        {/each}
-      </div>
-    {:else if !app.manifest}
-      <p class="note">{app.manifestFailed ? t().add.failed : t().add.loading}</p>
-      {#if app.manifestFailed}<button class="btn" onclick={() => app.refreshManifest()}>{t().retry}</button>{/if}
-    {:else if hidden}
-      <p class="note">{t().add.hidden(hidden.id, t().add.filters[hidden.type])}</p>
-    {:else}
-      <p class="note">{query ? t().add.notFound : t().add.chooseKinds}</p>
-    {/if}
-  </div>
-
-  <form onsubmit={(e) => (e.preventDefault(), add())}>
+  {/snippet}
+  {#snippet filters()}
+    {#each FILTERS as f (f.key)}
+      <Check bind:checked={app.settings.filter[f.key]} onchange={() => (reset(), app.save())}>{t().add.filters[f.kind]}</Check>
+    {/each}
+  {/snippet}
+  {#snippet side()}
     {#if version}
       <h1 class="chosen">{version.id}</h1>
       <label class="muted" for="loader">{t().add.loader}</label>
@@ -146,16 +124,31 @@
     {:else}
       <p class="muted">{t().add.choose}</p>
     {/if}
-  </form>
-</section>
+  {/snippet}
+
+  <div class="list" bind:this={list} bind:clientHeight={height} onscroll={() => (scroll = list!.scrollTop)} {onkeydown} role="listbox" tabindex="0" aria-label={t().add.list}>
+    {#if found.length}
+      <div style:height="{found.length * ROW}px" style:padding-top="{first * ROW}px">
+        {#each visible as v (v.id)}
+          <button class={["row", { active: chosen === v.id }]} role="option" aria-selected={chosen === v.id} tabindex="-1" style:height="{ROW}px" onclick={() => (chosen = v.id)}>
+            <span class="id">{v.id}</span>
+            <span class={["muted small", { have: app.installed.includes(v.id) }]}>{app.installed.includes(v.id) ? t().add.installed : v.type === "release" ? "" : t().kinds[v.type].toLowerCase()}</span>
+            <span class="muted date">{v.releaseTime ? formatDate(v.releaseTime) : ""}</span>
+          </button>
+        {/each}
+      </div>
+    {:else if !app.manifest}
+      <p class="note">{app.manifestFailed ? t().add.failed : t().add.loading}</p>
+      {#if app.manifestFailed}<button class="btn" onclick={() => app.refreshManifest()}>{t().retry}</button>{/if}
+    {:else if hidden}
+      <p class="note">{t().add.hidden(hidden.id, t().add.filters[hidden.type])}</p>
+    {:else}
+      <p class="note">{query ? t().add.notFound : t().add.chooseKinds}</p>
+    {/if}
+  </div>
+</Catalog>
 
 <style>
-  section {
-    height: 100%; padding: 12px 0 0 var(--pad);
-    display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 292px; column-gap: 0;
-  }
-  .head { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 260px; gap: 18px 24px; align-items: center; padding: 0 32px 18px 0; }
-  .filters { grid-column: 1 / -1; display: flex; gap: 26px; }
   .list { overflow-y: auto; border-top: 1px solid var(--edge); margin-left: -16px; }
   .list:focus-visible { outline-offset: -2px; }
   .row { display: grid; grid-template-columns: 1fr auto 150px; gap: 16px; align-items: center; width: 100%; padding: 0 16px; text-align: left; }
@@ -168,9 +161,5 @@
   .date { text-align: right; font-size: var(--text-s); }
   .note { padding: 24px 16px 16px; max-width: 420px; }
   .list .btn { margin-left: 16px; }
-  form { padding: 24px 32px; border-top: 1px solid var(--edge); border-left: 1px solid var(--edge); display: flex; flex-direction: column; gap: 10px; overflow-y: auto; }
-  form > * { flex: none; }
-  form .input + label { margin-top: 6px; }
   .chosen { font-size: 72px; overflow-wrap: anywhere; margin-bottom: 14px; }
-  form .btn { margin-top: 10px; }
 </style>
