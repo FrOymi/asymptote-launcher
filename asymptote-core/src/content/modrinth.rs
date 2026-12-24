@@ -1,7 +1,7 @@
 //! Поиск и установка с Modrinth (https://docs.modrinth.com). Ключ для этого не нужен.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -10,12 +10,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 
-use super::{files, fingerprint, ContentKind, ContentPlace, Fingerprint, ToTrash};
+use super::{file_name, files, fingerprint, needs, set_enabled, ContentKind, ContentPlace, Fingerprint, ToTrash, DISABLED};
 use crate::download::{fetch_bytes_with_retry, or_cancelled, sha1_of_file, DownloadTask, Downloader};
 use crate::error::{CoreError, IoContext, Result};
 use crate::loaders::LoaderKind;
 use crate::mojang::resolve::checked_file_name;
-use crate::progress::{ProgressCallback, ProgressEvent};
+use crate::progress::{noop_progress, ProgressCallback, ProgressEvent};
 
 pub const API: &str = "https://api.modrinth.com/v2";
 /// Сколько находок отдаёт одна страница поиска.
@@ -31,6 +31,22 @@ pub struct FoundProject {
     pub author: String,
     pub icon: Option<String>,
     pub downloads: u64,
+    /// Сюда проект не поставить, но он есть для другой версии или другого загрузчика.
+    pub elsewhere: Option<Elsewhere>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Elsewhere {
+    pub game_version: String,
+    pub loaders: Vec<LoaderKind>,
+}
+
+/// Мод, без которого шейдеры не работают. `id` пуст, если для этой версии игры его нет.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ShaderMod {
+    pub id: Option<String>,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -45,6 +61,8 @@ pub struct InstalledContent {
     pub names: Vec<String>,
     /// Нужное, чего для этой версии игры на сайте нет.
     pub missing: Vec<String>,
+    /// Из-за этого мод выключен: с ним игра не запустилась бы.
+    pub disabled: bool,
 }
 
 #[derive(Deserialize)]
@@ -56,6 +74,8 @@ struct Hits {
 #[derive(Deserialize)]
 struct Hit {
     project_id: String,
+    #[serde(default)]
+    slug: String,
     title: String,
     #[serde(default)]
     description: String,
@@ -162,29 +182,93 @@ impl Modrinth {
 
     pub async fn search(&self, client: &Client, place: &ContentPlace, kind: ContentKind, query: &str, offset: u32) -> Result<SearchPage> {
         place.need_loader(kind)?;
-        let mut facets = vec![vec![format!("project_type:{}", site_type(kind))], vec![format!("versions:{}", place.game_version)]];
+        let any = vec![vec![format!("project_type:{}", site_type(kind))]];
+        let mut facets = any.clone();
+        facets.push(vec![format!("versions:{}", place.game_version)]);
         let loaders = site_loaders(place, kind);
         if !loaders.is_empty() {
             facets.push(loaders.iter().map(|loader| format!("categories:{loader}")).collect());
         }
         let query = query.trim();
-        let url = self.url("/search", &[
-            ("query", query.to_string()),
-            ("index", if query.is_empty() { "downloads" } else { "relevance" }.to_string()),
-            ("offset", offset.to_string()),
-            ("limit", PAGE.to_string()),
-            ("facets", serde_json::to_string(&facets)?),
-        ])?;
-        let page: Hits = self.get(client, url).await?;
-        let found = page.hits.into_iter().map(|hit| FoundProject {
-            id: hit.project_id,
-            title: hit.title,
-            description: hit.description,
-            author: hit.author,
-            icon: hit.icon_url.filter(|url| url.starts_with("https://")),
-            downloads: hit.downloads,
-        });
-        Ok(SearchPage { found: found.collect(), total: page.total_hits })
+        let index = if query.is_empty() { "downloads" } else { "relevance" };
+        let search = |facets: Vec<Vec<String>>, limit: u32| async move {
+            let url = self.url("/search", &[
+                ("query", query.to_string()),
+                ("index", index.to_string()),
+                ("offset", offset.to_string()),
+                ("limit", limit.to_string()),
+                ("facets", serde_json::to_string(&facets)?),
+            ])?;
+            self.get::<Hits>(client, url).await
+        };
+        if query.is_empty() || offset > 0 {
+            let page = search(facets, PAGE).await?;
+            return Ok(SearchPage { found: page.hits.into_iter().map(FoundProject::from).collect(), total: page.total_hits });
+        }
+
+        // Проект могли искать по имени, а он не подходит сюда. Молча показать вместо него дополнения к нему — запутать.
+        let (page, anywhere) = tokio::join!(search(facets, PAGE), search(any, 5));
+        let mut page = page?;
+        page.hits.sort_by_key(|hit| !hit.is_named(query)); // точное название — первым, остальное в порядке сайта
+        let unsuitable = match anywhere.map(|all| all.hits.into_iter().next()) {
+            Ok(Some(top)) if top.is_about(query) && !page.hits.iter().any(|hit| hit.project_id == top.project_id || hit.is_named(query)) => {
+                match self.elsewhere(client, place, kind, &top.project_id).await {
+                    Ok(elsewhere) => elsewhere.map(|elsewhere| FoundProject { elsewhere: Some(elsewhere), ..top.into() }),
+                    Err(err) => {
+                        tracing::warn!(%err, "cannot find out where the project works");
+                        None
+                    }
+                }
+            }
+            _ => None,
+        };
+        let total = page.total_hits;
+        Ok(SearchPage { found: unsuitable.into_iter().chain(page.hits.into_iter().map(FoundProject::from)).collect(), total })
+    }
+
+    /// Куда проект всё-таки можно поставить. Ближе всего та же версия игры с другим загрузчиком, затем тот же загрузчик.
+    async fn elsewhere(&self, client: &Client, place: &ContentPlace, kind: ContentKind, project: &str) -> Result<Option<Elsewhere>> {
+        let url = self.url(&format!("/project/{}/version", checked_id(project)?), &[("include_changelog", "false".to_string())])?;
+        let versions: Vec<Version> = self.get(client, url).await?;
+        let loaders = site_loaders(place, kind);
+        let same_loader = |version: &&Version| version.loaders.iter().any(|l| loaders.contains(&l.as_str()));
+        let same_game: Vec<&Version> = versions.iter().filter(|version| version.game_versions.contains(&place.game_version)).collect();
+        if versions.iter().any(|version| suits(version, place, kind)) {
+            return Ok(None);
+        }
+        // Самая новая версия игры, а не последний выпуск: старые версии мода тоже обновляют.
+        let newest = |versions: Vec<&Version>| versions.into_iter().flat_map(|v| v.game_versions.clone()).max_by_key(|v| release_number(v));
+        let game_version = if same_game.is_empty() {
+            newest(versions.iter().filter(same_loader).collect()).or_else(|| newest(versions.iter().collect()))
+        } else {
+            Some(place.game_version.clone())
+        };
+        Ok(game_version.map(|game_version| {
+            let there = |name: &str| versions.iter().any(|v| v.game_versions.contains(&game_version) && v.loaders.iter().any(|l| l == name));
+            let loaders = LoaderKind::ALL.into_iter().filter(|loader| kind == ContentKind::Mods && there(site_name(*loader))).collect();
+            Elsewhere { game_version, loaders }
+        }))
+    }
+
+    /// Какой мод поставить, чтобы заработали шейдеры. `None` — он уже есть.
+    pub async fn shader_mod(&self, client: &Client, place: &ContentPlace) -> Result<Option<ShaderMod>> {
+        let present = files(place, ContentKind::Mods)?;
+        let optifine = present.iter().any(|path| file_name(path).to_lowercase().contains("optifine"));
+        let ids = needs::provided(place, &present);
+        if optifine || ids.contains("iris") || ids.contains("oculus") {
+            return Ok(None);
+        }
+        let known: &[(&str, &str)] = match place.loader {
+            Some(LoaderKind::Forge) => &[("oculus", "Oculus")],
+            Some(LoaderKind::NeoForge) => &[("iris", "Iris"), ("oculus", "Oculus")],
+            _ => &[("iris", "Iris")],
+        };
+        for (project, name) in known {
+            if let Some(version) = self.newest(client, place, ContentKind::Mods, project).await? {
+                return Ok(Some(ShaderMod { id: Some(version.project_id), name: name.to_string() }));
+            }
+        }
+        Ok(Some(ShaderMod { id: None, name: known[0].1.to_string() }))
     }
 
     /// Проекты Modrinth, чьи файлы уже лежат в папке, пусть даже их положили руками.
@@ -239,7 +323,7 @@ impl Modrinth {
         if let Some(id) = need.version_id.as_deref().filter(|_| !need.project_id.as_deref().is_some_and(|id| ALWAYS_NEWEST.contains(&id))) {
             let version: Result<Version> = self.get(client, self.url(&format!("/version/{}", checked_id(id)?), &[])?).await;
             match version {
-                Ok(version) if suits(&version, place) => return Ok(Some(version)),
+                Ok(version) if suits(&version, place, ContentKind::Mods) => return Ok(Some(version)),
                 Ok(version) => return self.newest(client, place, ContentKind::Mods, &version.project_id).await,
                 Err(err) if need.project_id.is_none() => return Err(err),
                 Err(err) => tracing::warn!(%err, id, "cannot get the exact version of a dependency"),
@@ -271,20 +355,10 @@ impl Modrinth {
         let dir = place.dir(kind);
         let mut tasks = Vec::new();
         for version in versions {
-            let file = version.files.iter().find(|file| file.primary).or(version.files.first());
-            let file = file.ok_or_else(|| CoreError::NothingSuitable(project.to_string()))?;
-            tasks.push(DownloadTask {
-                url: file.url.clone(),
-                dest: dir.join(checked_file_name(file.filename.clone())?),
-                sha1: Some(file.hashes.sha1.clone()),
-                size: Some(file.size),
-            });
+            tasks.push(task(&dir, &version)?);
         }
-        // Чужой файл с таким же именем загрузка затёрла бы.
         for task in &tasks {
-            if task.dest.exists() && Some(sha1_of_file(&task.dest).await?) != task.sha1 {
-                to_trash(&task.dest).at(&task.dest)?;
-            }
+            clear_way(task, to_trash).await?;
         }
         // Нужное ставим раньше самого мода: если загрузка оборвётся, не останется мода, с которым игра падает.
         let (chosen, needed) = tasks.split_at(1);
@@ -293,9 +367,103 @@ impl Modrinth {
         downloader.download_all(needed.to_vec(), &part_of(progress, (0, 0), sum(&tasks)), cancel).await?;
         downloader.download_all(chosen.to_vec(), &part_of(progress, sum(needed), sum(&tasks)), cancel).await?;
 
-        let place = place.clone();
-        let names = tokio::task::spawn_blocking(move || paths.iter().map(|path| super::item(&place, kind, path).name).collect());
-        Ok(InstalledContent { names: names.await.map_err(|e| CoreError::Io(std::io::Error::other(e)))?, missing })
+        if kind != ContentKind::Mods {
+            return Ok(InstalledContent { names: names(place, kind, &paths), missing, disabled: false });
+        }
+        let chosen = paths[0].clone();
+        let (files, not_found) = self.complete(downloader, place, paths, to_trash, cancel).await?;
+        let missing = if needs::knows_needs(place, &chosen) { not_found } else { missing };
+        let names = names(place, kind, &files);
+        turn_off_broken(place, files)?;
+        Ok(InstalledContent { names, missing, disabled: !chosen.exists() })
+    }
+
+    /// Докачивает то, чего не хватает уже лежащему моду.
+    pub async fn install_needed(
+        &self,
+        downloader: &Downloader,
+        place: &ContentPlace,
+        file: &str,
+        to_trash: ToTrash<'_>,
+        cancel: &CancellationToken,
+    ) -> Result<InstalledContent> {
+        let path = super::existing_file(place, ContentKind::Mods, file)?;
+        let _guard = or_cancelled(cancel, self.lock.lock()).await?;
+        // Сайт может знать этот файл и назвать нужное точнее, чем поиск по id.
+        let client = downloader.client();
+        let known = self.url(&format!("/version_file/{}", sha1_of_file(&path).await?), &[("algorithm", "sha1".to_string())])?;
+        let mut files = vec![path];
+        if let Ok(version) = or_cancelled(cancel, self.get::<Version>(client, known)).await? {
+            let (versions, _) = or_cancelled(cancel, self.with_dependencies(client, place, version)).await??;
+            let dir = place.dir(ContentKind::Mods);
+            let tasks = versions[1..].iter().map(|version| task(&dir, version)).collect::<Result<Vec<_>>>()?;
+            for task in &tasks {
+                clear_way(task, to_trash).await?;
+            }
+            files.extend(tasks.iter().map(|task| task.dest.clone()));
+            downloader.download_all(tasks, &noop_progress(), cancel).await?;
+        }
+        let (files, missing) = self.complete(downloader, place, files, to_trash, cancel).await?;
+        Ok(InstalledContent { names: names(place, ContentKind::Mods, &files), missing, disabled: false })
+    }
+
+    /// Ищет моды, которых просят сами файлы. Возвращает все файлы вместе с добавленными и id того, что не нашлось.
+    async fn complete(
+        &self,
+        downloader: &Downloader,
+        place: &ContentPlace,
+        mut files: Vec<PathBuf>,
+        to_trash: ToTrash<'_>,
+        cancel: &CancellationToken,
+    ) -> Result<(Vec<PathBuf>, Vec<String>)> {
+        let mut not_found: Vec<String> = Vec::new();
+        loop {
+            let present = super::files(place, ContentKind::Mods)?;
+            let ids = needs::provided(place, &present);
+            let mut wanted: Vec<String> = files.iter().flat_map(|file| needs::missing(place, file, &ids)).collect();
+            wanted.sort();
+            wanted.dedup();
+            wanted.retain(|id| !not_found.contains(id));
+            // Каждый круг ставит один мод или вычёркивает один id, поэтому цикл конечен.
+            let Some(id) = wanted.into_iter().next() else { return Ok((files, not_found)) };
+            let off = present.iter().find(|path| file_name(path).ends_with(DISABLED) && needs::provides(place, path, &id));
+            if let Some(path) = off {
+                let name = file_name(path);
+                set_enabled(place, &name, true)?;
+                files.push(place.dir(ContentKind::Mods).join(name.trim_end_matches(DISABLED)));
+                continue;
+            }
+            match self.fetch_by_id(downloader, place, &id, to_trash, cancel).await? {
+                Some(path) => files.push(path),
+                None => not_found.push(id),
+            }
+        }
+    }
+
+    async fn fetch_by_id(
+        &self,
+        downloader: &Downloader,
+        place: &ContentPlace,
+        id: &str,
+        to_trash: ToTrash<'_>,
+        cancel: &CancellationToken,
+    ) -> Result<Option<PathBuf>> {
+        for name in needs::site_names(id).iter().filter(|name| checked_id(name).is_ok()) {
+            let found = or_cancelled(cancel, self.newest(downloader.client(), place, ContentKind::Mods, name)).await??;
+            let Some(version) = found else { continue };
+            let task = task(&place.dir(ContentKind::Mods), &version)?;
+            if task.dest.exists() && Some(sha1_of_file(&task.dest).await?) == task.sha1 {
+                continue; // уже стоит, но этого мода в нём нет
+            }
+            clear_way(&task, to_trash).await?;
+            downloader.download_all(vec![task.clone()], &noop_progress(), cancel).await?;
+            // Имя страницы могло совпасть случайно.
+            if needs::provides(place, &task.dest, id) {
+                return Ok(Some(task.dest));
+            }
+            std::fs::remove_file(&task.dest).at(&task.dest)?;
+        }
+        Ok(None)
     }
 
     async fn collect(&self, client: &Client, place: &ContentPlace, kind: ContentKind, project: &str) -> Result<(Vec<Version>, Vec<String>)> {
@@ -303,7 +471,12 @@ impl Modrinth {
         if kind != ContentKind::Mods {
             return Ok((vec![first], Vec::new()));
         }
-        let mut have: HashSet<String> = self.installed(client, place, kind).await?.into_iter().collect();
+        self.with_dependencies(client, place, first).await
+    }
+
+    /// Версия и всё, что для неё указано на сайте, кроме уже поставленного. Второе — названия того, чего там нет.
+    async fn with_dependencies(&self, client: &Client, place: &ContentPlace, first: Version) -> Result<(Vec<Version>, Vec<String>)> {
+        let mut have: HashSet<String> = self.installed(client, place, ContentKind::Mods).await?.into_iter().collect();
         have.insert(first.project_id.clone());
         let mut queue: VecDeque<Dependency> = first.dependencies.iter().cloned().collect();
         let (mut versions, mut missing) = (vec![first], Vec::new());
@@ -352,9 +525,79 @@ fn part_of(progress: &ProgressCallback, before: (usize, u64), all: (usize, u64))
     })
 }
 
-fn suits(version: &Version, place: &ContentPlace) -> bool {
+fn task(dir: &Path, version: &Version) -> Result<DownloadTask> {
+    let file = version.files.iter().find(|file| file.primary).or(version.files.first());
+    let file = file.ok_or_else(|| CoreError::NothingSuitable(version.project_id.clone()))?;
+    Ok(DownloadTask {
+        url: file.url.clone(),
+        dest: dir.join(checked_file_name(file.filename.clone())?),
+        sha1: Some(file.hashes.sha1.clone()),
+        size: Some(file.size),
+    })
+}
+
+/// Чужой файл с таким же именем загрузка затёрла бы.
+async fn clear_way(task: &DownloadTask, to_trash: ToTrash<'_>) -> Result<()> {
+    if task.dest.exists() && Some(sha1_of_file(&task.dest).await?) != task.sha1 {
+        to_trash(&task.dest).at(&task.dest)?;
+    }
+    Ok(())
+}
+
+fn names(place: &ContentPlace, kind: ContentKind, files: &[PathBuf]) -> Vec<String> {
+    files.iter().map(|path| super::item(place, kind, path).name).collect()
+}
+
+/// Выключает из только что поставленного то, с чем игра не запустится, и тех, кому оно нужно.
+fn turn_off_broken(place: &ContentPlace, mut files: Vec<PathBuf>) -> Result<()> {
+    loop {
+        let ids = needs::provided(place, &super::files(place, ContentKind::Mods)?);
+        let Some(at) = files.iter().position(|file| !needs::missing(place, file, &ids).is_empty()) else { return Ok(()) };
+        set_enabled(place, &file_name(&files.remove(at)), false)?;
+    }
+}
+
+impl Hit {
+    /// Название или адрес страницы совпали с запросом целиком.
+    fn is_named(&self, query: &str) -> bool {
+        let query = plain(query);
+        !query.is_empty() && (plain(&self.title) == query || plain(&self.slug) == query)
+    }
+
+    fn is_about(&self, query: &str) -> bool {
+        let query = plain(query);
+        !query.is_empty() && (plain(&self.title).contains(&query) || plain(&self.slug) == query)
+    }
+}
+
+/// «Xaero's Minimap» и «xaeros minimap» — одно и то же.
+fn plain(text: &str) -> String {
+    text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+impl From<Hit> for FoundProject {
+    fn from(hit: Hit) -> Self {
+        Self {
+            id: hit.project_id,
+            title: hit.title,
+            description: hit.description,
+            author: hit.author,
+            icon: hit.icon_url.filter(|url| url.starts_with("https://")),
+            downloads: hit.downloads,
+            elsewhere: None,
+        }
+    }
+}
+
+/// `1.20.1` → `[1, 20, 1]`. Снапшоты и пробные версии меньше любого релиза.
+fn release_number(version: &str) -> Vec<u32> {
+    version.split('.').map(|part| part.parse().ok()).collect::<Option<_>>().unwrap_or_default()
+}
+
+fn suits(version: &Version, place: &ContentPlace, kind: ContentKind) -> bool {
+    let loaders = site_loaders(place, kind);
     version.game_versions.contains(&place.game_version)
-        && site_loaders(place, ContentKind::Mods).iter().any(|loader| version.loaders.iter().any(|l| l == loader))
+        && (loaders.is_empty() || loaders.iter().any(|loader| version.loaders.iter().any(|l| l == loader)))
 }
 
 /// `loaders` — от самого подходящего: на Quilt файл для Quilt лучше файла для Fabric.

@@ -5,6 +5,7 @@
 
 mod describe;
 pub mod modrinth;
+mod needs;
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -96,11 +97,18 @@ pub struct ContentItem {
     pub enabled: bool,
     /// Мод сделан только для этого загрузчика и здесь не заработает.
     pub wrong_loader: Option<LoaderKind>,
+    /// Id модов, которых не хватает: без них игра не запустится.
+    pub missing: Vec<String>,
 }
 
 /// Что лежит в папке, по алфавиту. Папки у ресурспаков и шейдеров тоже считаются.
 pub fn list(place: &ContentPlace, kind: ContentKind) -> Result<Vec<ContentItem>> {
-    let mut items: Vec<ContentItem> = files(place, kind)?.into_iter().map(|path| item(place, kind, &path)).collect();
+    let paths = files(place, kind)?;
+    let present = if kind == ContentKind::Mods { needs::provided(place, &paths) } else { Default::default() };
+    let mut items: Vec<ContentItem> = paths
+        .iter()
+        .map(|path| ContentItem { missing: needs::missing(place, path, &present), ..item(place, kind, path) })
+        .collect();
     items.sort_by_cached_key(|item| (item.name.to_lowercase(), item.file.clone()));
     Ok(items)
 }
@@ -132,16 +140,18 @@ fn file_name(path: &Path) -> String {
 fn item(place: &ContentPlace, kind: ContentKind, path: &Path) -> ContentItem {
     let file = file_name(path);
     let enabled = !file.ends_with(DISABLED);
-    let about = if kind == ContentKind::Mods { describe::describe_mod(path, place.loaders()) } else { Default::default() };
+    let found = if kind == ContentKind::Mods { describe::read_mod(path) } else { Default::default() };
+    let about = found.best(place.loaders()).or(found.about.first());
     let plain = file.strip_suffix(DISABLED).unwrap_or(&file);
     let plain = [".jar", ".zip"].iter().find_map(|ext| plain.strip_suffix(ext)).unwrap_or(plain);
-    let suits = about.loaders.is_empty() || place.loader.is_none() || about.loaders.iter().any(|l| place.loaders().contains(l));
+    let suits = place.loader.is_none() || found.best(place.loaders()).is_some();
     ContentItem {
-        name: about.name.unwrap_or_else(|| plain.to_string()),
-        version: about.version,
+        name: about.and_then(|about| about.name.clone()).unwrap_or_else(|| plain.to_string()),
+        version: about.and_then(|about| about.version.clone()),
         size: std::fs::metadata(path).map_or(0, |meta| if meta.is_file() { meta.len() } else { 0 }),
         enabled,
-        wrong_loader: about.loaders.first().copied().filter(|_| !suits),
+        wrong_loader: about.map(|about| about.loader).filter(|_| !suits),
+        missing: Vec::new(),
         file,
     }
 }

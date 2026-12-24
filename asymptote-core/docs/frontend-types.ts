@@ -141,6 +141,7 @@ export interface ContentItem {
   size: number;                  // 0 у папок
   enabled: boolean;
   wrongLoader: LoaderKind | null; // мод для другого загрузчика
+  missing: string[];             // id модов, без которых игра не запустится
 }
 
 export interface FoundProject {
@@ -150,6 +151,8 @@ export interface FoundProject {
   author: string;
   icon: string | null;
   downloads: number;
+  // сюда не поставить, но есть для другой версии игры или загрузчика
+  elsewhere: { gameVersion: string; loaders: LoaderKind[] } | null;
 }
 
 export interface SearchPage {
@@ -160,4 +163,10 @@ export interface SearchPage {
 export interface InstalledContent {
   names: string[];               // первое — выбранное, остальное понадобилось ему
   missing: string[];             // нужное, чего на сайте нет
+  disabled: boolean;             // из-за этого мод выключен
+}
+
+export interface ShaderMod {
+  id: string | null;             // null — для этой версии игры его нет
+  name: string;
 }

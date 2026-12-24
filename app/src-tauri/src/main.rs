@@ -94,6 +94,8 @@ fn main() {
             commands::search_content,
             commands::installed_projects,
             commands::install_content,
+            commands::install_needed,
+            commands::shader_mod,
             commands::open_project,
             commands::repair_launcher,
             commands::open_folder,

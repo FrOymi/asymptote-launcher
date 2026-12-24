@@ -52,7 +52,7 @@ use serde::Serialize;
 
 pub use auth::microsoft::{AuthEndpoints, BrowserLogin, DeviceCode, MicrosoftAuth, MicrosoftSession, PlayerProfile};
 pub use auth::{is_valid_username, Account};
-pub use content::modrinth::{FoundProject, InstalledContent, SearchPage};
+pub use content::modrinth::{Elsewhere, FoundProject, InstalledContent, SearchPage, ShaderMod};
 pub use content::{ContentItem, ContentKind, ContentPlace};
 pub use download::{DownloadTask, Downloader, VerifyMode};
 pub use error::{AuthFailure, CoreError, IoContext, Result};
@@ -266,6 +266,22 @@ impl Core {
         cancel: CancellationToken,
     ) -> Result<InstalledContent> {
         self.modrinth.install(&self.downloader, place, kind, project, to_trash, &progress, &cancel).await
+    }
+
+    /// Докачивает моды, которых не хватает уже лежащему.
+    pub async fn install_needed(
+        &self,
+        place: &ContentPlace,
+        file: &str,
+        to_trash: content::ToTrash<'_>,
+        cancel: CancellationToken,
+    ) -> Result<InstalledContent> {
+        self.modrinth.install_needed(&self.downloader, place, file, to_trash, &cancel).await
+    }
+
+    /// Чего не хватает, чтобы заработали шейдеры. `None` — всё есть.
+    pub async fn shader_mod(&self, place: &ContentPlace) -> Result<Option<ShaderMod>> {
+        self.modrinth.shader_mod(&self.http, place).await
     }
 
     // ---- загрузчики модов ----

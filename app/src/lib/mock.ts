@@ -123,10 +123,10 @@ function loaderChoices(id: string): LoaderChoice[] {
 }
 
 const item = (name: string, size: number, more: Partial<ContentItem> = {}): ContentItem => ({
-  file: `${name.toLowerCase().replaceAll(" ", "-")}.jar`, name, version: "1.4.2", size: size * 1e6, enabled: true, wrongLoader: null, ...more,
+  file: `${name.toLowerCase().replaceAll(" ", "-")}.jar`, name, version: "1.4.2", size: size * 1e6, enabled: true, wrongLoader: null, missing: [], ...more,
 });
 const contents: Record<string, ContentItem[]> = {
-  "b:tehno/mods": [item("Applied Energistics 2", 4.6), item("Create", 14.1), item("JourneyMap", 5.2, { enabled: false }), item("Sodium", 1.5, { wrongLoader: "fabric" })],
+  "b:tehno/mods": [item("Applied Energistics 2", 4.6), item("Create", 14.1, { missing: ["flywheel"] }), item("JourneyMap", 5.2, { enabled: false }), item("Sodium", 1.5, { wrongLoader: "fabric" })],
 };
 const SITE: Record<ContentKind, string[]> = {
   mods: ["Fabric API", "Sodium", "Iris Shaders", "Entity Culling", "Lithium", "Mod Menu", "FerriteCore", "Cloth Config API", "JourneyMap", "Create"],
@@ -137,7 +137,7 @@ const SITE: Record<ContentKind, string[]> = {
 const site = (kind: ContentKind): FoundProject[] => Array.from({ length: 47 }, (_, i) => {
   const [name, round] = [SITE[kind][i % SITE[kind].length], Math.floor(i / SITE[kind].length)];
   return {
-    id: `${kind}-${i}`, title: round ? `${name} ${round + 1}` : name, author: "demo", icon: null, downloads: Math.round(27e7 / (i + 1) ** 2),
+    id: `${kind}-${i}`, title: round ? `${name} ${round + 1}` : name, author: "demo", icon: null, elsewhere: null, downloads: Math.round(27e7 / (i + 1) ** 2),
     description: "A high-performance replacement which greatly improves frame rates and reduces micro-stutter. ".repeat(1 + (i % 3)),
   };
 });
@@ -148,7 +148,7 @@ const commands: Record<string, (args: any) => unknown> = {
   bootstrap: async (): Promise<Bootstrap> => ({
     settings, library: { installed, builds }, manifest: makeManifest(), account, running: games,
     dataDir: settings.dataDir ?? "C:\\Users\\Froymi\\AppData\\Local\\AsymptoteLauncher", nonAsciiPath: false, microsoftReady: true,
-    totalMemoryMb: 16384, recommendedMemoryMb: 4096, os: "windows", systemLanguage: navigator.language.startsWith("ru") ? "ru" : "en", appVersion: "0.11.0",
+    totalMemoryMb: 16384, recommendedMemoryMb: 4096, os: "windows", systemLanguage: navigator.language.startsWith("ru") ? "ru" : "en", appVersion: "0.11.1",
   }),
   refresh_versions: () => makeManifest(),
   loader_choices: async (a): Promise<LoaderChoice[]> => {
@@ -196,8 +196,14 @@ const commands: Record<string, (args: any) => unknown> = {
       emit("job", { target: key, event: "download", doneFiles: 0, totalFiles: 1, doneBytes: i * 1e5, totalBytes: 2e6 });
     }
     (contents[`${a.target}/${a.kind}`] ??= []).push(item(title, 2));
-    return { names: title === "Mod Menu" ? [title, "Text Placeholder API"] : [title], missing: [] };
+    return { names: title === "Mod Menu" ? [title, "Text Placeholder API"] : [title], missing: [], disabled: false };
   },
+  install_needed: async (a) => {
+    await sleep(800);
+    contents[`${a.target}/mods`].filter((i) => i.file === a.file).forEach((i) => (i.missing = []));
+    return { names: [a.file, "Flywheel"], missing: [], disabled: false };
+  },
+  shader_mod: () => ({ id: "mods-2", name: "Oculus" }),
   open_project: () => undefined,
   repair_launcher: async () => {
     for (let i = 0; i < installed.length; i++) await download("launcher", true);

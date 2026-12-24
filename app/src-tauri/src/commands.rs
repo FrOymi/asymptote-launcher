@@ -8,7 +8,7 @@ use asymptote_core::content;
 use asymptote_core::{
     AuthFailure, CancellationToken, ContentItem, ContentKind, ContentPlace, CoreError, DeviceCode, GameEvent, GameEventCallback, GameId, Instance, Loader,
     LoaderChoice, MicrosoftSession, PlayerProfile,
-    InstalledContent, ProgressCallback, ProgressEvent, RepairReport, SearchPage, VersionManifest,
+    InstalledContent, ProgressCallback, ProgressEvent, RepairReport, SearchPage, ShaderMod, VersionManifest,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -467,6 +467,22 @@ pub async fn install_content(app: AppHandle, state: State<'_, AppState>, target:
     let place = Target::parse(&target)?.place(&state)?;
     let job = Job::start(&state, &format!("{target}/{project}"))?;
     Ok(state.core().install_content(&place, kind, &project, &trash_file, job.progress(&app), job.cancel.clone()).await?)
+}
+
+/// Докачивает моды, без которых не работает этот. Ключ загрузки — `<target>/<file>`.
+#[tauri::command]
+pub async fn install_needed(state: State<'_, AppState>, target: String, file: String) -> AppResult<InstalledContent> {
+    check_not_running(&state, &target)?;
+    let place = Target::parse(&target)?.place(&state)?;
+    let job = Job::start(&state, &format!("{target}/{file}"))?;
+    Ok(state.core().install_needed(&place, &file, &trash_file, job.cancel.clone()).await?)
+}
+
+/// Мод, которого не хватает для шейдеров.
+#[tauri::command]
+pub async fn shader_mod(state: State<'_, AppState>, target: String) -> AppResult<Option<ShaderMod>> {
+    let place = Target::parse(&target)?.place(&state)?;
+    Ok(state.core().shader_mod(&place).await?)
 }
 
 /// Страница проекта в браузере. Адрес собирает ядро, чтобы команда не могла открыть что угодно.

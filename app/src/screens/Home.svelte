@@ -5,6 +5,7 @@
   import { t } from "../lib/i18n.svelte";
   import { LOADERS } from "../lib/loaders";
   import type { Build } from "../lib/types";
+  import More from "../ui/More.svelte";
   import PlayButton from "../ui/PlayButton.svelte";
   import EditBuild from "./EditBuild.svelte";
   import Log from "./Log.svelte";
@@ -65,6 +66,18 @@
     void app.play(entry);
   }
 
+  /** Под «Играть» остаётся только частое, остальное — в меню. */
+  const actions = $derived.by(() => {
+    if (!entry) return [];
+    const texts = t().home;
+    const list: { label: string; run: () => void }[] = [{ label: texts.folder, run: () => void app.openFolder(entry.target) }];
+    if (app.logs[entry.target]?.length) list.push({ label: texts.log, run: () => (dialog = "log") });
+    if (entry.build) list.push({ label: texts.edit, run: () => (dialog = "edit") });
+    if (entry.installed && !running) list.push({ label: texts.repair, run: () => void app.repair(entry) });
+    if ((entry.installed || entry.build) && !running) list.push({ label: t().remove, run: () => (dialog = "remove") });
+    return list;
+  });
+
   // Линии фона приходят точно к середине кнопки «Играть».
   $effect(() => {
     if (!button) return;
@@ -118,15 +131,11 @@
         <div class="actions">
           <!-- Не на месте «Играть»: случайный второй щелчок не должен закрывать игру -->
           {#if running}<button class="link" onclick={() => app.stop(entry.target)}>{t().home.closeGame}</button>{/if}
-          {#if app.logs[entry.target]?.length}<button class="link" onclick={() => (dialog = "log")}>{t().home.log}</button>{/if}
           <button class="link" onclick={() => app.content.open(entry)}>{t().content.kinds[contentKinds(entry)[0]]}</button>
-          <button class="link" onclick={() => app.openFolder(entry.target)}>{t().home.folder}</button>
-          {#if entry.build}<button class="link" onclick={() => (dialog = "edit")}>{t().home.edit}</button>{/if}
-          {#if entry.installed && !running}<button class="link" onclick={() => app.repair(entry)}>{t().home.repair}</button>{/if}
-          {#if (entry.installed || entry.build) && !running}<button class="link" onclick={() => (dialog = "remove")}>{t().remove}</button>{/if}
+          {#key entry.target}<More {actions} />{/key}
         </div>
         <!-- Под действиями, а не над ними: иначе строка сдвигалась бы при переходе к упавшей версии -->
-        {#if crashed}<p class="crash danger">{t().home.crashed}</p>{/if}
+        {#if crashed}<p class="crash danger">{t().home.crashed} <button class="link" onclick={() => (dialog = "log")}>{t().home.openLog}</button></p>{/if}
       {/if}
     </div>
   </section>

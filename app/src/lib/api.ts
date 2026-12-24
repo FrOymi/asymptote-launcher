@@ -6,7 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { mockInvoke, mockListen } from "./mock";
 import type {
-  AppError, Bootstrap, ContentItem, ContentKind, DeviceCode, FoundProject, GameEvent, JobEvent, Library, Loader, LoaderChoice, Manifest, Profile, Settings,
+  AppError, Bootstrap, ContentItem, ContentKind, DeviceCode, FoundProject, GameEvent, InstalledContent, JobEvent, Library, Loader, LoaderChoice, Manifest, Profile, Settings, ShaderMod,
 } from "./types";
 
 export const inApp = "__TAURI_INTERNALS__" in window;
@@ -44,7 +44,9 @@ export const api = {
     invoke<{ found: FoundProject[]; total: number }>("search_content", { target, kind, query, offset }),
   installedProjects: (target: string, kind: ContentKind) => invoke<string[]>("installed_projects", { target, kind }),
   installContent: (target: string, kind: ContentKind, project: string) =>
-    invoke<{ names: string[]; missing: string[] }>("install_content", { target, kind, project }),
+    invoke<InstalledContent>("install_content", { target, kind, project }),
+  installNeeded: (target: string, file: string) => invoke<InstalledContent>("install_needed", { target, file }),
+  shaderMod: (target: string) => invoke<ShaderMod | null>("shader_mod", { target }),
   openProject: (kind: ContentKind, project: string) => invoke<void>("open_project", { kind, project }),
 
   repairLauncher: () => invoke<{ checkedVersions: number; removedLeftovers: number }>("repair_launcher"),

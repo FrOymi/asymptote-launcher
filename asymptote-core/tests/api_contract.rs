@@ -104,18 +104,22 @@ fn game_events_json() {
 
 #[test]
 fn content_json() {
-    use asymptote_core::{ContentItem, ContentKind, FoundProject, InstalledContent, SearchPage};
+    use asymptote_core::{ContentItem, ContentKind, Elsewhere, FoundProject, InstalledContent, SearchPage, ShaderMod};
     assert_eq!(to_json(&[ContentKind::Mods, ContentKind::ResourcePacks, ContentKind::Shaders]), json!(["mods", "resourcepacks", "shaders"]));
     let item = ContentItem {
         file: "a.jar".into(), name: "A".into(), version: None, size: 1, enabled: true, wrong_loader: Some(LoaderKind::Forge),
+        missing: vec!["b".into()],
     };
-    assert_eq!(to_json(&item), json!({ "file": "a.jar", "name": "A", "version": null, "size": 1, "enabled": true, "wrongLoader": "forge" }));
-    let found = FoundProject { id: "x".into(), title: "T".into(), description: "D".into(), author: "me".into(), icon: None, downloads: 5 };
+    assert_eq!(to_json(&item), json!({ "file": "a.jar", "name": "A", "version": null, "size": 1, "enabled": true, "wrongLoader": "forge", "missing": ["b"] }));
+    let found = FoundProject { id: "x".into(), title: "T".into(), description: "D".into(), author: "me".into(), icon: None, downloads: 5,
+        elsewhere: Some(Elsewhere { game_version: "1.21.1".into(), loaders: vec![LoaderKind::NeoForge] }) };
     assert_eq!(
         to_json(&SearchPage { found: vec![found], total: 1 }),
-        json!({ "found": [{ "id": "x", "title": "T", "description": "D", "author": "me", "icon": null, "downloads": 5 }], "total": 1 })
+        json!({ "found": [{ "id": "x", "title": "T", "description": "D", "author": "me", "icon": null, "downloads": 5,
+            "elsewhere": { "gameVersion": "1.21.1", "loaders": ["neoforge"] } }], "total": 1 })
     );
-    assert_eq!(to_json(&InstalledContent { names: vec!["A".into()], missing: vec![] }), json!({ "names": ["A"], "missing": [] }));
+    assert_eq!(to_json(&InstalledContent { names: vec!["A".into()], missing: vec![], disabled: false }), json!({ "names": ["A"], "missing": [], "disabled": false }));
+    assert_eq!(to_json(&ShaderMod { id: None, name: "Iris".into() }), json!({ "id": null, "name": "Iris" }));
 }
 
 #[test]

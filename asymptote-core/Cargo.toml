@@ -1,6 +1,6 @@
 [package]
 name = "asymptote-core"
-version = "0.11.0"
+version = "0.11.1"
 edition = "2021"
 description = "Ядро Asymptote Launcher: установка и запуск Minecraft"
 
@@ -24,6 +24,8 @@ dirs = "5"
 # Узнать версию мира из level.dat (src/old_layout.rs)
 flate2 = "1"
 regex = "1"
+# Описания модов Forge и NeoForge (src/content/describe.rs)
+toml = "0.8"
 tracing = "0.1"
 
 # Ссылки на папки без прав администратора: нужны старым версиям игры (src/launch/legacy_home.rs)

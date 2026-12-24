@@ -156,7 +156,7 @@ async fn install_brings_everything_the_mod_needs() {
     let install = || core.install_content(&place, ContentKind::Mods, "main", &no_trash, noop_progress(), CancellationToken::new());
     let done = install().await.unwrap();
     assert_eq!(done.names, ["main2", "exact1", "api2"]);
-    assert_eq!(done.missing, ["Пропавший"]);
+    assert!(done.missing.is_empty() && !done.disabled, "the file itself does not ask for the lost mod");
     let files: Vec<_> = list(&place, ContentKind::Mods).unwrap().into_iter().map(|i| i.file).collect();
     assert_eq!(files, ["api2.jar", "exact1.jar", "main2.jar"]);
     assert_eq!(core.installed_projects(&place, ContentKind::Mods).await.unwrap(), ["P7dR8mSH"]);
@@ -186,4 +186,138 @@ async fn search_returns_a_page_and_hides_strange_icons() {
     let Site { core, place, .. } = site().await;
     let page = core.search_content(&place, ContentKind::Mods, "ma in&x", 0).await.unwrap();
     assert_eq!((page.total, page.found[0].title.as_str(), page.found[0].icon.as_ref()), (41, "Main", None));
+}
+
+/// Мод Forge: id, список нужных и вложенные файлы.
+fn forge_mod(id: &str, needs: &[&str], nested: &[(&str, Vec<u8>)]) -> Vec<u8> {
+    let mut toml = format!("modLoader='javafml'\n[[mods]]\nmodId='{id}' # id\ndisplayName='{id}!'\ndescription='''\nтекст [[mods]]\n'''\n");
+    toml += &format!("[[dependencies.{id}]]\nmodId='forge'\nmandatory=true\n[[dependencies.{id}]]\nmodId='maybe'\nmandatory=false\n");
+    toml += &format!("[[dependencies.{id}]]\nmodId='only-server'\nmandatory=true\nside='SERVER'\n");
+    for need in needs {
+        toml += &format!("[[dependencies.{id}]]\nmodId = \"{need}\"\nmandatory = true\nside = 'CLIENT'\n");
+    }
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    writer.start_file("META-INF/mods.toml", options).unwrap();
+    writer.write_all(toml.as_bytes()).unwrap();
+    for (name, body) in nested {
+        writer.start_file(format!("META-INF/jarjar/{name}"), options).unwrap();
+        writer.write_all(body).unwrap();
+    }
+    writer.finish().unwrap().into_inner()
+}
+
+fn missing_of(place: &ContentPlace) -> Vec<(String, Vec<String>)> {
+    list(place, ContentKind::Mods).unwrap().into_iter().map(|item| (item.file, item.missing)).collect()
+}
+
+#[test]
+fn list_shows_what_mods_lack() {
+    let root = tempfile::tempdir().unwrap();
+    let forge = place(root.path(), Some(LoaderKind::Forge));
+    let mods = forge.dir(ContentKind::Mods);
+    save(&mods, "a.jar", &forge_mod("a", &["b", "inner", "other"], &[("inner.jar", forge_mod("inner", &[], &[]))]));
+    save(&mods, "c.jar", &forge_mod("c", &[], &[("b.jar", forge_mod("b", &[], &[]))]));
+    assert_eq!(missing_of(&forge), [("a.jar".to_string(), vec!["other".to_string()]), ("c.jar".into(), vec![])]);
+    set_enabled(&forge, "c.jar", false).unwrap();
+    assert_eq!(missing_of(&forge)[0].1, ["b", "other"], "a disabled mod helps nobody");
+
+    let fabric = ContentPlace { game_dir: root.path().join("fabric"), loader: Some(LoaderKind::Fabric), ..forge };
+    let about = json!({ "id": "m", "depends": { "minecraft": "*", "fabricloader": "*", "java": ">=17", "fabric-events-v0": "*", "fabric": "*", "lib": "*" } });
+    save(&fabric.dir(ContentKind::Mods), "m.jar", &zip(&[("fabric.mod.json", &about.to_string())]));
+    assert_eq!(missing_of(&fabric)[0].1, ["fabric-api", "lib"]);
+}
+
+/// На сайте зависимости не указаны ни у кого: `hidden` просит `lib_one`, та — `lib-two`; `hopeless` просит то, чего на сайте нет.
+#[tokio::test]
+async fn needs_are_read_from_the_file_when_the_site_is_silent() {
+    let pending = common::reserve_server().await;
+    let root = tempfile::tempdir().unwrap();
+    let mut routes = std::collections::HashMap::new();
+    for (page, body) in [
+        ("hidden", forge_mod("hidden", &["lib_one"], &[])),
+        ("lib-one", forge_mod("lib_one", &["lib-two"], &[])),
+        ("lib-two", forge_mod("lib-two", &[], &[])),
+        ("hopeless", forge_mod("hopeless", &["nobody", "liar", "lib-two"], &[])),
+        ("liar", forge_mod("something-else", &[], &[])),
+    ] {
+        let version = json!([{
+            "project_id": page, "version_type": "release", "loaders": ["forge"], "game_versions": ["1.21.1"],
+            "files": [{ "url": pending.url(&format!("/file/{page}")), "filename": format!("{page}.jar"), "size": body.len(), "hashes": { "sha1": sha1_hex(&body) } }],
+        }]);
+        routes.insert(format!("/project/{page}/version"), version.to_string().into_bytes());
+        routes.insert(format!("/file/{page}"), body);
+    }
+    routes.insert("/version_files".into(), b"{}".to_vec());
+    let server = pending.serve(routes);
+    let core = Core::new(LauncherPaths::new(root.path())).unwrap().with_modrinth_url(server.url(""));
+    let place = place(root.path(), Some(LoaderKind::Forge));
+    let mods = place.dir(ContentKind::Mods);
+    let install = |id: &'static str| core.install_content(&place, ContentKind::Mods, id, &no_trash, noop_progress(), CancellationToken::new());
+
+    // Нужный мод уже лежит, но выключен: включаем его, а не скачиваем второй.
+    save(&mods, "my-lib.jar.disabled", &forge_mod("lib-two", &[], &[]));
+    let done = install("hidden").await.unwrap();
+    assert_eq!((done.names.as_slice(), done.missing.len(), done.disabled), (["hidden!", "lib_one!", "lib-two!"].map(String::from).as_slice(), 0, false));
+    assert!(mods.join("my-lib.jar").is_file() && !mods.join("lib-two.jar").exists());
+    assert!(missing_of(&place).iter().all(|(_, missing)| missing.is_empty()));
+
+    let done = install("hopeless").await.unwrap();
+    assert_eq!((done.missing, done.disabled), (vec!["liar".to_string(), "nobody".to_string()], true));
+    assert!(mods.join("hopeless.jar.disabled").is_file() && !mods.join("liar.jar").exists(), "the game must still start");
+
+    std::fs::remove_file(mods.join("lib-one.jar")).unwrap();
+    let done = core.install_needed(&place, "hidden.jar", &no_trash, CancellationToken::new()).await.unwrap();
+    assert_eq!(done.names, ["hidden!", "lib_one!"]);
+
+    assert_eq!(core.shader_mod(&place).await.unwrap().unwrap().id, None);
+    save(&mods, "iris.jar", &forge_mod("iris", &[], &[]));
+    assert_eq!(core.shader_mod(&place).await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn search_puts_the_exact_name_first_and_explains_what_does_not_fit() {
+    let hit = |id: &str, title: &str| json!({ "project_id": id, "slug": id, "title": title });
+    let search = |page: Value, anywhere: Value| {
+        let version = |game: &str, loader: &str, day: &str| json!({ "project_id": "create", "game_versions": [game], "loaders": [loader], "date_published": day });
+        let versions = json!([version("1.20.1", "forge", "2025"), version("1.21.1", "neoforge", "2026"), version("1.18.2", "forge", "2023")]);
+        async move {
+            let query = |facets: &str, limit: u32| {
+                let url = reqwest::Url::parse_with_params("http://x/search", [
+                    ("query", "create"), ("index", "relevance"), ("offset", "0"), ("limit", &limit.to_string()), ("facets", facets),
+                ]).unwrap();
+                format!("/search?{}", url.query().unwrap())
+            };
+            let server = common::start_server([
+                (query(r#"[["project_type:mod"],["versions:1.21.1"],["categories:forge"]]"#, 20), page.to_string().into_bytes()),
+                (query(r#"[["project_type:mod"]]"#, 5), anywhere.to_string().into_bytes()),
+                ("/project/create/version".to_string(), versions.to_string().into_bytes()),
+            ].into()).await;
+            let root = tempfile::tempdir().unwrap();
+            let core = Core::new(LauncherPaths::new(root.path())).unwrap().with_modrinth_url(server.url(""));
+            core.search_content(&place(root.path(), Some(LoaderKind::Forge)), ContentKind::Mods, "create", 0).await.unwrap().found
+        }
+    };
+    let addons = json!({ "total_hits": 2, "hits": [hit("deco", "Create Deco"), hit("big", "Create Big Cannons")] });
+    let found = search(addons.clone(), json!({ "total_hits": 9, "hits": [hit("create", "Create")] })).await;
+    assert_eq!(found.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["create", "deco", "big"]);
+    let elsewhere = found[0].elsewhere.as_ref().unwrap();
+    assert_eq!((elsewhere.game_version.as_str(), elsewhere.loaders.as_slice()), ("1.21.1", [LoaderKind::NeoForge].as_slice()));
+
+    let page = json!({ "total_hits": 2, "hits": [hit("deco", "Create Deco"), hit("create", "Create")] });
+    let found = search(page, json!({ "total_hits": 9, "hits": [hit("create", "Create")] })).await;
+    assert_eq!((found.len(), found[0].id.as_str(), found[0].elsewhere.is_none()), (2, "create", true));
+
+    // Для этой версии игры нет вовсе: называем самую новую из подходящих загрузчику, хотя 1.18.2 обновили позже.
+    let version = |game: &str, day: &str| json!({ "project_id": "x", "game_versions": [game], "loaders": ["forge"], "date_published": day });
+    let server = common::start_server([
+        ("/search?query=create&index=relevance&offset=0&limit=20&facets=%5B%5B%22project_type%3Amod%22%5D%2C%5B%22versions%3A1.21.1%22%5D%2C%5B%22categories%3Aforge%22%5D%5D".to_string(), br#"{"total_hits":0,"hits":[]}"#.to_vec()),
+        ("/search".to_string(), json!({ "total_hits": 1, "hits": [hit("x", "Create")] }).to_string().into_bytes()),
+        ("/project/x/version".to_string(), json!([version("1.9.4", "2024"), version("1.20.1", "2025"), version("1.18.2", "2026")]).to_string().into_bytes()),
+    ].into()).await;
+    let root = tempfile::tempdir().unwrap();
+    let core = Core::new(LauncherPaths::new(root.path())).unwrap().with_modrinth_url(server.url(""));
+    let place = place(root.path(), Some(LoaderKind::Forge));
+    let found = core.search_content(&place, ContentKind::Mods, "create", 0).await.unwrap().found;
+    assert_eq!(found[0].elsewhere.as_ref().unwrap().game_version, "1.20.1");
 }

@@ -11,6 +11,8 @@
   let list = $state<HTMLElement>();
 
   const kinds = $derived(app.current ? contentKinds(app.current) : []);
+  /** Например, «Forge 1.21.1» */
+  const place = $derived(app.current?.build?.loader ? `${LOADERS[app.current.build.loader.kind]} ${app.current.versionId}` : (app.current?.versionId ?? ""));
   const running = $derived(!!app.current && app.current.target in app.running);
   const items = $derived.by(() => {
     const text = content.query.trim().toLowerCase();
@@ -55,24 +57,35 @@
   <div class="list" bind:this={list} {onscroll}>
     {#if content.kind === "shaders" && content.shaderMod}
       {const mod = $derived(content.shaderMod)}
-      <p class="note">{t().content.shaderMod(mod)} <button class="link" onclick={() => (top(), content.show("mods", true, mod))}>{t().content.find}</button></p>
+      {const progress = $derived(mod.id ? content.progress(mod.id) : null)}
+      <p class="note">
+        {#if !mod.id}
+          {t().content.noShaderMod(place)}
+        {:else}
+          {t().content.shaderMod(mod.name)}
+          {#if progress === null}<button class="link" onclick={() => content.install(mod.id!, mod.name, "mods")}>{t().add.download}</button>{:else}{Math.floor(progress * 100)}%{/if}
+        {/if}
+      </p>
     {/if}
 
     {#if content.onSite}
       {#each content.found as project (project.id)}
-        {const progress = $derived(content.progress(project))}
+        {const progress = $derived(content.progress(project.id))}
         <div class="row found">
           {#if project.icon}<img src={project.icon} alt="" loading="lazy" />{:else}<span class="blank"></span>{/if}
           <div class="about">
             <p class="line"><button class="name" onclick={() => content.openPage(project)}>{project.title}</button> <span class="muted small">{project.author}, {t().content.downloads(project.downloads, compact(project.downloads))}</span></p>
             <p class="muted small description">{project.description}</p>
           </div>
-          {#if progress !== null}
-            <button class="btn" title={t().cancel} aria-label={t().cancel} onclick={() => content.cancel(project)}>{Math.floor(progress * 100)}%</button>
+          {#if project.elsewhere}
+            {const { loaders, gameVersion } = $derived(project.elsewhere)}
+            <span class="else muted small">{t().content.elsewhere([loaders.map((l) => LOADERS[l]).join(", "), gameVersion].filter(Boolean).join(" "))}</span>
+          {:else if progress !== null}
+            <button class="btn" title={t().cancel} aria-label={t().cancel} onclick={() => content.cancel(project.id)}>{Math.floor(progress * 100)}%</button>
           {:else if content.have.includes(project.id)}
             <span class="have">{t().content.installed}</span>
           {:else}
-            <button class="btn solid" onclick={() => content.install(project)}>{t().add.download}</button>
+            <button class="btn solid" onclick={() => content.install(project.id, project.title)}>{t().add.download}</button>
           {/if}
         </div>
       {/each}
@@ -92,6 +105,10 @@
           {/if}
           <p class="line" title={item.file}><span class="name">{item.name}</span> <span class="muted small">{item.version ?? ""}</span></p>
           {#if item.wrongLoader}<span class="danger small">{t().content.wrongLoader(LOADERS[item.wrongLoader])}</span>{/if}
+          {#if item.missing.length}
+            <span class={["small lack", item.enabled ? "danger" : "muted"]} title={item.missing.join(", ")}>{t().content.lacks(item.missing.join(", "))}</span>
+            <button class="link" disabled={running || content.progress(item.file) !== null} onclick={() => content.installNeeded(item)}>{t().content.fetch}</button>
+          {/if}
           <span class="muted small size">{item.size ? megabytes(Math.max(item.size, 104_858)) : ""}</span>
           <button class="link" disabled={running} onclick={() => content.remove(item)}>{t().remove}</button>
         </div>
@@ -122,7 +139,8 @@
   .found img, .blank { flex: none; width: 44px; height: 44px; border-radius: var(--radius); background: var(--glass); object-fit: cover; }
   .about { flex: 1; min-width: 0; display: grid; gap: 2px; }
   .description { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
-  .found .btn, .have { flex: none; width: 124px; padding: 0; text-align: center; font-variant-numeric: tabular-nums; }
+  .found .btn, .have, .else { flex: none; width: 124px; padding: 0; text-align: center; font-variant-numeric: tabular-nums; }
+  .lack { max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .have { color: var(--label); }
   .note { padding: 24px 16px 16px; }
   .again { margin-left: 16px; }

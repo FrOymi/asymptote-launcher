@@ -4,7 +4,7 @@ import { api } from "./api";
 import type { App, Entry } from "./app.svelte";
 import { errorText, toError } from "./errors";
 import { t } from "./i18n.svelte";
-import type { ContentItem, ContentKind, FoundProject } from "./types";
+import type { ContentItem, ContentKind, FoundProject, InstalledContent, ShaderMod } from "./types";
 
 /** Моды и шейдеры без загрузчика не работают, поэтому обычной версии остаются ресурспаки. */
 export const contentKinds = (entry: Entry): ContentKind[] => (entry.build?.loader ? ["mods", "resourcepacks", "shaders"] : ["resourcepacks"]);
@@ -23,7 +23,7 @@ export class Content {
   /** Id проектов сайта, которые уже стоят. */
   have = $state.raw<string[]>([]);
   /** Мод, без которого шейдеры не заработают. `null` — он есть или не нужен. */
-  shaderMod = $state<string | null>(null);
+  shaderMod = $state.raw<ShaderMod | null>(null);
   /** Файлы держат над окном. */
   dropping = $state(false);
 
@@ -57,23 +57,17 @@ export class Content {
     await this.app.attempt(async () => {
       const items = await api.content(target, kind);
       if (actual()) this.items = items;
-      if (kind === "shaders") {
-        const mods = await api.content(target, "mods");
-        if (actual()) this.shaderMod = mods.some((mod) => mod.enabled && /iris|oculus|optifine/i.test(mod.file)) ? null : this.shaderModName();
-      }
     });
     if (!actual()) return;
     this.items ??= [];
+    // Без этих ответов сайта список и поиск всё равно полезны, поэтому о сбоях молчим.
+    if (kind === "shaders") {
+      const mod = await api.shaderMod(target).catch(() => null);
+      if (actual()) this.shaderMod = mod;
+    }
     if (!this.onSite) return;
-    // Без этого поиск всё равно полезен, поэтому о сбое молчим.
     const have = await api.installedProjects(target, kind).catch(() => null);
     if (have && actual()) this.have = have;
-  }
-
-  private shaderModName(): string | null {
-    const build = this.app.current?.build;
-    if (!build?.loader) return null;
-    return build.loader.kind === "forge" || build.versionId === "1.20.1" && build.loader.kind === "neoforge" ? "Oculus" : "Iris";
   }
 
   /** Новый поиск. Пока печатают, ждём паузы. */
@@ -113,29 +107,41 @@ export class Content {
     void this.load(this.found.length);
   }
 
-  private key = (project: FoundProject) => `${this.target}/${project.id}`;
+  private key = (id: string) => `${this.target}/${id}`;
 
   /** Доля скачанного, `null` — сейчас не ставится. */
-  progress(project: FoundProject): number | null {
-    const job = this.app.jobs[this.key(project)];
+  progress(id: string): number | null {
+    const job = this.app.jobs[this.key(id)];
     return job ? (job.totalBytes ? Math.min(1, job.doneBytes / job.totalBytes) : 0) : null;
   }
 
-  async install(project: FoundProject) {
-    const { target, kind } = this;
-    await this.app.runJob(this.key(project), "content", async () => {
-      const { names, missing } = await api.installContent(target, kind, project.id);
-      if (target === this.target && kind === this.kind) this.have = [...this.have, project.id];
-      const texts = [];
-      if (names.length > 1) texts.push(t().say.alsoInstalled(project.title, names.slice(1).join(", ")));
-      if (missing.length) texts.push(t().say.missing(project.title, missing.join(", ")));
-      if (texts.length) this.app.say(texts.join(" "), missing.length > 0);
+  async install(id: string, title: string, kind = this.kind) {
+    const { target } = this;
+    await this.app.runJob(this.key(id), "content", async () => {
+      const result = await api.installContent(target, kind, id);
+      if (target === this.target && kind === this.kind) this.have = [...this.have, id];
+      this.report(title, result);
     });
-    if (target === this.target && kind === this.kind) await this.reload();
+    if (target === this.target) await this.reload();
   }
 
-  cancel(project: FoundProject) {
-    void this.app.cancel(this.key(project));
+  /** Докачивает моды, без которых не работает этот. */
+  async installNeeded(item: ContentItem) {
+    const { target } = this;
+    await this.app.runJob(this.key(item.file), "content", async () => this.report(item.name, await api.installNeeded(target, item.file)));
+    if (target === this.target) await this.reload();
+  }
+
+  private report(title: string, { names, missing, disabled }: InstalledContent) {
+    const texts = [];
+    const lost = missing.join(", ");
+    if (names.length > 1) texts.push(t().say.alsoInstalled(title, names.slice(1).join(", ")));
+    if (missing.length) texts.push(disabled ? t().say.turnedOff(title, lost) : t().say.missing(title, lost));
+    if (texts.length) this.app.say(texts.join(" "), missing.length > 0);
+  }
+
+  cancel(id: string) {
+    void this.app.cancel(this.key(id));
   }
 
   async enable(item: ContentItem) {

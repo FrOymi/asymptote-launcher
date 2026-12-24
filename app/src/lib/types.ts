@@ -56,6 +56,8 @@ export interface ContentItem {
   enabled: boolean;
   /** Мод сделан для этого загрузчика и здесь не заработает */
   wrongLoader: LoaderKind | null;
+  /** Id модов, без которых игра не запустится */
+  missing: string[];
 }
 export interface FoundProject {
   id: string;
@@ -64,6 +66,20 @@ export interface FoundProject {
   author: string;
   icon: string | null;
   downloads: number;
+  /** Сюда не поставить, но есть для другой версии игры или загрузчика */
+  elsewhere: { gameVersion: string; loaders: LoaderKind[] } | null;
+}
+
+export interface InstalledContent {
+  names: string[];
+  missing: string[];
+  /** Мод выключен: с ним игра не запустилась бы */
+  disabled: boolean;
+}
+/** `id: null` — для этой версии игры такого мода нет */
+export interface ShaderMod {
+  id: string | null;
+  name: string;
 }
 
 export interface Filter {
