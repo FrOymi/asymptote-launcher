@@ -1,12 +1,14 @@
 <!-- Флажок с подписью и пояснением. -->
 <script lang="ts">
   import type { Snippet } from "svelte";
-  let { checked = $bindable(), onchange, children }: { checked: boolean; onchange?: () => void; children: Snippet } = $props();
+  let { checked = $bindable(), disabled = false, label, onchange, children }: {
+    checked: boolean; disabled?: boolean; /** Вместо видимой подписи */ label?: string; onchange?: () => void; children?: Snippet;
+  } = $props();
 </script>
 
 <label>
-  <input type="checkbox" bind:checked {onchange} />
-  <span>{@render children()}</span>
+  <input type="checkbox" bind:checked {disabled} aria-label={label} {onchange} />
+  {#if children}<span>{@render children()}</span>{/if}
 </label>
 
 <style>

@@ -69,6 +69,17 @@ const en: Texts = {
     choose: "Choose a version from the list.",
   },
 
+  content: {
+    kinds: { mods: "Mods", resourcepacks: "Resource packs", shaders: "Shaders" },
+    back: "Back", search: "Search", here: "Installed",
+    empty: "Nothing here yet. Drop files into the window or find them on Modrinth.",
+    searching: "Searching", notFound: "Nothing found.",
+    downloads: (n, short) => `${short} ${n === 1 ? "download" : "downloads"}`, installed: "Installed",
+    wrongLoader: (loader) => `${loader} mod`,
+    shaderMod: (mod) => `Shaders need the ${mod} mod.`, find: "Find it",
+    drop: (name) => `Drop to add to “${name}”`,
+  },
+
   edit: { title: "Edit instance", name: "Name", memory: "Memory", asInSettings: "same as in settings", save: "Save", keep: "Cancel" },
 
   removal: {
@@ -138,6 +149,9 @@ const en: Texts = {
     launcherCleaned: "Launcher repaired: temporary files removed",
     buildRemoved: (name) => `Instance “${name}” is in the Recycle Bin`,
     versionRemoved: (id) => `Version ${id} deleted`,
+    contentRemoved: (name) => `“${name}” is in the Recycle Bin`,
+    alsoInstalled: (what, others) => `Installed along with ${what}: ${others}.`,
+    missing: (what, others) => `${what} also needs: ${others}. Modrinth has no suitable version.`,
     folderChanged: "Folder changed",
     javaChosen: (major) => `Java ${major} selected`,
   },
@@ -159,8 +173,11 @@ const en: Texts = {
     invalid_name: "This name does not work: use 1 to 40 characters.",
     instance_not_found: "The folder of this instance was not found. It may have been deleted by hand.",
     loader_failed: "The mod loader could not be installed. Try again or choose another version of it.",
+    unsupported_content: "Use .jar mods or .zip archives with resource packs or shaders.",
+    mods_need_loader: "Mods only work in an instance with a mod loader.",
+    nothing_suitable: "The site has no file for this game version.",
     busy: "A download or a game is in progress. Wait for it to finish and try again.",
-    trash: "Could not move the folder to the Recycle Bin. It may be open in another program.",
+    trash: "Could not move to the Recycle Bin. The files may be open in another program.",
     auth_not_configured: "Microsoft sign-in is not set up in this copy of the launcher.",
     auth_app_not_approved: "Microsoft has not yet allowed this launcher to sign in to Minecraft.",
     auth_app_misconfigured: "Microsoft rejects sign-in from this launcher: the author needs to turn on “Allow public client flows” in the Azure portal.",

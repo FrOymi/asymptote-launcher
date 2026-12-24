@@ -103,6 +103,22 @@ fn game_events_json() {
 }
 
 #[test]
+fn content_json() {
+    use asymptote_core::{ContentItem, ContentKind, FoundProject, InstalledContent, SearchPage};
+    assert_eq!(to_json(&[ContentKind::Mods, ContentKind::ResourcePacks, ContentKind::Shaders]), json!(["mods", "resourcepacks", "shaders"]));
+    let item = ContentItem {
+        file: "a.jar".into(), name: "A".into(), version: None, size: 1, enabled: true, wrong_loader: Some(LoaderKind::Forge),
+    };
+    assert_eq!(to_json(&item), json!({ "file": "a.jar", "name": "A", "version": null, "size": 1, "enabled": true, "wrongLoader": "forge" }));
+    let found = FoundProject { id: "x".into(), title: "T".into(), description: "D".into(), author: "me".into(), icon: None, downloads: 5 };
+    assert_eq!(
+        to_json(&SearchPage { found: vec![found], total: 1 }),
+        json!({ "found": [{ "id": "x", "title": "T", "description": "D", "author": "me", "icon": null, "downloads": 5 }], "total": 1 })
+    );
+    assert_eq!(to_json(&InstalledContent { names: vec!["A".into()], missing: vec![] }), json!({ "names": ["A"], "missing": [] }));
+}
+
+#[test]
 fn build_and_loader_json() {
     let build: Instance = serde_json::from_value(json!({ "id": "a", "name": "A", "versionId": "1.21.1" })).unwrap();
     assert_eq!(build.loader, None, "old descriptions have no loader");
@@ -202,6 +218,9 @@ fn frontend_types_cover_every_stage_event_and_error_kind() {
         CoreError::InvalidName("x".into()),
         CoreError::InstanceNotFound("x".into()),
         CoreError::LoaderFailed { step: "x".into(), reason: "y".into() },
+        CoreError::UnsupportedContent("x".into()),
+        CoreError::ModsNeedLoader,
+        CoreError::NothingSuitable("x".into()),
         CoreError::Auth(AuthFailure::NotConfigured),
         CoreError::Auth(AuthFailure::AppNotApproved),
         CoreError::Auth(AuthFailure::AppMisconfigured("x".into())),

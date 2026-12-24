@@ -77,6 +77,17 @@ const ru = {
     choose: "Выберите версию в списке.",
   },
 
+  content: {
+    kinds: { mods: "Моды", resourcepacks: "Ресурспаки", shaders: "Шейдеры" },
+    back: "Назад", search: "Найти", here: "Установленные",
+    empty: "Здесь пока пусто. Перетащите файлы в окно или найдите их на Modrinth.",
+    searching: "Ищем", notFound: "Ничего не нашлось.",
+    downloads: (n: number, short: string) => `${short} ${n < 1000 ? plural(n, "загрузка", "загрузки", "загрузок") : "загрузок"}`, installed: "Установлено",
+    wrongLoader: (loader: string) => `Мод для ${loader}`,
+    shaderMod: (mod: string) => `Для шейдеров нужен мод ${mod}.`, find: "Найти",
+    drop: (name: string) => `Отпустите, чтобы добавить в «${name}»`,
+  },
+
   edit: { title: "Изменить сборку", name: "Название", memory: "Память", asInSettings: "как в настройках", save: "Сохранить", keep: "Не менять" },
 
   removal: {
@@ -147,6 +158,9 @@ const ru = {
     launcherCleaned: "Лаунчер починен: временные файлы убраны",
     buildRemoved: (name: string) => `Сборка «${name}» в корзине`,
     versionRemoved: (id: string) => `Версия ${id} удалена`,
+    contentRemoved: (name: string) => `«${name}» в корзине`,
+    alsoInstalled: (what: string, others: string) => `Вместе с ${what} установлено: ${others}.`,
+    missing: (what: string, others: string) => `Для ${what} нужно ещё: ${others}. Подходящей версии на Modrinth нет.`,
     folderChanged: "Папка изменена",
     javaChosen: (major: number) => `Выбрана Java ${major}`,
   },
@@ -169,8 +183,11 @@ const ru = {
     invalid_name: "Название не подходит: нужно от 1 до 40 символов.",
     instance_not_found: "Папка этой сборки не найдена. Возможно, её удалили вручную.",
     loader_failed: "Не удалось установить загрузчик модов. Попробуйте ещё раз или выберите другую его версию.",
+    unsupported_content: "Подходят моды .jar и архивы .zip с ресурспаками или шейдерами.",
+    mods_need_loader: "Моды работают только в сборке с загрузчиком модов.",
+    nothing_suitable: "Для этой версии игры файла на сайте нет.",
     busy: "Сейчас идёт загрузка или игра. Дождитесь окончания и попробуйте снова.",
-    trash: "Не удалось переместить папку в корзину. Возможно, она открыта в другой программе.",
+    trash: "Не удалось переместить в корзину. Возможно, файлы открыты в другой программе.",
     auth_not_configured: "В этой сборке лаунчера вход через Microsoft ещё не подключён.",
     auth_app_not_approved: "Microsoft ещё не разрешила этому лаунчеру вход в Minecraft.",
     auth_app_misconfigured: "Microsoft не принимает вход от этого лаунчера: автору нужно включить «Allow public client flows» в портале Azure.",

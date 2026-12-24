@@ -1,5 +1,6 @@
 <script lang="ts">
   import { app, type Entry, type Job } from "../lib/app.svelte";
+  import { contentKinds } from "../lib/content.svelte";
   import { isValidNick, lastPlayedText, megabytes } from "../lib/format";
   import { t } from "../lib/i18n.svelte";
   import { LOADERS } from "../lib/loaders";
@@ -47,7 +48,7 @@
   function jobText(job: Job): string {
     if (job.cancelling) return t().home.stopping;
     if (job.kind === "play" && entry?.installed && !job.totalBytes) return t().home.stages.done;
-    if (!job.started && Object.keys(app.jobs).length > 1) return t().home.waiting;
+    if (!job.started && Object.keys(app.jobs).filter((key) => !key.includes("/")).length > 1) return t().home.waiting;
     let text = job.kind === "repair" ? t().home.checking(t().home.stages[job.stage].toLowerCase()) : t().home.stages[job.stage];
     if (job.totalBytes) text += `, ${megabytes(Math.min(job.doneBytes, job.totalBytes))} ${t().of} ${megabytes(job.totalBytes)}`;
     if (job.totalBytes && job.speed > 50_000) text += `, ${megabytes(job.speed)}${t().perSecond}`;
@@ -118,6 +119,7 @@
           <!-- Не на месте «Играть»: случайный второй щелчок не должен закрывать игру -->
           {#if running}<button class="link" onclick={() => app.stop(entry.target)}>{t().home.closeGame}</button>{/if}
           {#if app.logs[entry.target]?.length}<button class="link" onclick={() => (dialog = "log")}>{t().home.log}</button>{/if}
+          <button class="link" onclick={() => app.content.open(entry)}>{t().content.kinds[contentKinds(entry)[0]]}</button>
           <button class="link" onclick={() => app.openFolder(entry.target)}>{t().home.folder}</button>
           {#if entry.build}<button class="link" onclick={() => (dialog = "edit")}>{t().home.edit}</button>{/if}
           {#if entry.installed && !running}<button class="link" onclick={() => app.repair(entry)}>{t().home.repair}</button>{/if}

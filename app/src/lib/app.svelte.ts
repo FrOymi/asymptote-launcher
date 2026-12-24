@@ -4,19 +4,22 @@ import { setLight, setTheme } from "../design/light";
 import { setAnimations } from "../design/motion";
 import type { Scene } from "../design/scene";
 import { DEFAULT_THEME, type Theme } from "../design/themes";
-import { api } from "./api";
+import { api, win } from "./api";
+import { Content } from "./content.svelte";
 import { errorText, toError } from "./errors";
 import { setLanguage, t, type Language } from "./i18n.svelte";
-import type { AppError, Bootstrap, Build, JobEvent, Loader, LoaderChoice, Manifest, Mode, Profile, Settings, Stage, VersionKind } from "./types";
+import type {
+  AppError, Bootstrap, Build, ContentKind, JobEvent, Loader, LoaderChoice, Manifest, Mode, Profile, Settings, Stage, VersionKind,
+} from "./types";
 
 const LOG_LIMIT = 3000;
 /** Пока ждём подтверждения входа, лампа горит вполнакала. */
 const WARMING_UP = 0.15;
 
-export type Screen = "home" | "add" | "settings";
+export type Screen = "home" | "content" | "add" | "settings";
 
 export interface Job {
-  kind: "play" | "install" | "repair";
+  kind: "play" | "install" | "repair" | "content";
   stage: Stage;
   doneBytes: number;
   totalBytes: number;
@@ -52,7 +55,7 @@ const STAGES: Record<Stage, [from: number, to: number]> = {
 
 export const LAUNCHER_JOB = "launcher";
 
-class App {
+export class App {
   ready = $state(false);
   screen = $state<Screen>("home");
   settings = $state<Settings>(null!);
@@ -79,6 +82,7 @@ class App {
   /** Вход понадобился сам, без нажатия: сначала объясняем зачем и только потом открываем окно Microsoft. */
   loginExpired = $state(false);
 
+  readonly content = new Content(this);
   scene: Scene | null = null;
   private loaders: Record<string, LoaderChoice[]> = {};
   private toastTimer = 0;
@@ -118,7 +122,8 @@ class App {
   versionEntries: Entry[] = $derived.by(() => {
     const ids = new Set(this.installed);
     for (const target of [...Object.keys(this.jobs), this.settings?.lastTarget ?? ""]) {
-      if (target.startsWith("v:")) ids.add(target.slice(2));
+      // С чертой — установка мода в эту версию, а не сама версия.
+      if (target.startsWith("v:") && !target.includes("/")) ids.add(target.slice(2));
     }
     // Самый первый запуск: сразу предлагаем последнюю версию, чтобы играть можно было в одно нажатие.
     if (!ids.size && !this.builds.length && this.manifest) ids.add(this.manifest.latest.release);
@@ -151,9 +156,18 @@ class App {
     setTheme(this.theme);
     setLight(this.settings.mode === "online" ? 1 : 0, true);
     await Promise.all([api.onJob((e) => this.onJob(e)), api.onGame((e) => this.onGame(e))]);
+    void win.onDrop(
+      (inside) => (this.content.dropping = inside && this.takesFiles),
+      (paths) => this.takesFiles && void this.content.drop(paths),
+    );
     this.ready = true;
     void this.refreshManifest();
     if (this.settings.mode === "online") void this.checkSession();
+  }
+
+  /** Брошенные файлы принимает открытая версия; поверх окон и настроек непонятно, куда они попадут. */
+  private get takesFiles() {
+    return (this.screen === "home" || this.screen === "content") && !!this.current && !document.querySelector("dialog[open]");
   }
 
   /** Обновляет вход в фоне. О сбоях связи молчим: играть можно и без неё. */
@@ -325,7 +339,7 @@ class App {
     if (gameId !== undefined) await api.killGame(gameId);
   }
 
-  private async runJob(target: string, kind: Job["kind"], work: () => Promise<void>): Promise<boolean> {
+  async runJob(target: string, kind: Job["kind"], work: () => Promise<void>): Promise<boolean> {
     if (this.jobs[target]) return false;
     this.jobs[target] = { kind, stage: "resolvingVersion", doneBytes: 0, totalBytes: 0, files: 0, speed: 0, started: false, cancelling: false };
     const done = await this.attempt(work);
@@ -435,8 +449,8 @@ class App {
 
   // ---- папки ----
 
-  async openFolder(target: string | null) {
-    await this.attempt(() => api.openFolder(target));
+  async openFolder(target: string | null, kind: ContentKind | null = null) {
+    await this.attempt(() => api.openFolder(target, kind));
   }
 
   async changeDataDir(reset: boolean) {

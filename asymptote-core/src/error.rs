@@ -65,6 +65,17 @@ pub enum CoreError {
     #[error("mod loader installation failed at {step}: {reason}")]
     LoaderFailed { step: String, reason: String },
 
+    /// Файл не похож ни на мод, ни на ресурспак, ни на шейдеры.
+    #[error("'{0}' is not a mod, a resource pack or a shader pack")]
+    UnsupportedContent(String),
+
+    #[error("mods need a build with a mod loader")]
+    ModsNeedLoader,
+
+    /// У проекта нет файла для этой версии игры и загрузчика.
+    #[error("project '{0}' has no suitable file")]
+    NothingSuitable(String),
+
     #[error("Microsoft sign-in failed: {0}")]
     Auth(AuthFailure),
 
@@ -141,6 +152,9 @@ impl CoreError {
             CoreError::InvalidName(_) => "invalid_name",
             CoreError::InstanceNotFound(_) => "instance_not_found",
             CoreError::LoaderFailed { .. } => "loader_failed",
+            CoreError::UnsupportedContent(_) => "unsupported_content",
+            CoreError::ModsNeedLoader => "mods_need_loader",
+            CoreError::NothingSuitable(_) => "nothing_suitable",
             CoreError::Auth(failure) => failure.kind(),
             CoreError::Cancelled => "cancelled",
         }

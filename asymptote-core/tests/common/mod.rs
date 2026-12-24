@@ -71,7 +71,8 @@ impl PendingServer {
                     let response = if hit_index < fail_first {
                         b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec()
                     } else {
-                        match routes.get(&path) {
+                        // Маршрут без параметров отвечает на запрос с любыми.
+                        match routes.get(&path).or_else(|| routes.get(path.split('?').next().unwrap_or_default())) {
                         Some(body) => {
                             let mut out = format!(
                                 "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",

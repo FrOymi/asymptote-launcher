@@ -5,7 +5,9 @@ import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { mockInvoke, mockListen } from "./mock";
-import type { Bootstrap, DeviceCode, GameEvent, JobEvent, Library, Loader, LoaderChoice, Manifest, Profile, Settings } from "./types";
+import type {
+  AppError, Bootstrap, ContentItem, ContentKind, DeviceCode, FoundProject, GameEvent, JobEvent, Library, Loader, LoaderChoice, Manifest, Profile, Settings,
+} from "./types";
 
 export const inApp = "__TAURI_INTERNALS__" in window;
 
@@ -34,8 +36,19 @@ export const api = {
     invoke<void>("update_build", { id, name, maxMemoryMb }),
   deleteBuild: (id: string) => invoke<void>("delete_build", { id }),
 
+  content: (target: string, kind: ContentKind) => invoke<ContentItem[]>("content", { target, kind }),
+  addContent: (target: string, paths: string[]) => invoke<{ added: ContentKind[]; error: AppError | null }>("add_content", { target, paths }),
+  enableMod: (target: string, file: string, enabled: boolean) => invoke<void>("enable_mod", { target, file, enabled }),
+  removeContent: (target: string, kind: ContentKind, file: string) => invoke<void>("remove_content", { target, kind, file }),
+  searchContent: (target: string, kind: ContentKind, query: string, offset: number) =>
+    invoke<{ found: FoundProject[]; total: number }>("search_content", { target, kind, query, offset }),
+  installedProjects: (target: string, kind: ContentKind) => invoke<string[]>("installed_projects", { target, kind }),
+  installContent: (target: string, kind: ContentKind, project: string) =>
+    invoke<{ names: string[]; missing: string[] }>("install_content", { target, kind, project }),
+  openProject: (kind: ContentKind, project: string) => invoke<void>("open_project", { kind, project }),
+
   repairLauncher: () => invoke<{ checkedVersions: number; removedLeftovers: number }>("repair_launcher"),
-  openFolder: (target: string | null) => invoke<void>("open_folder", { target }),
+  openFolder: (target: string | null, kind: ContentKind | null) => invoke<void>("open_folder", { target, kind }),
   pickDataDir: () => invoke<boolean>("pick_data_dir"),
   resetDataDir: () => invoke<void>("reset_data_dir"),
   pickJava: () => invoke<{ path: string; major: number } | null>("pick_java"),
@@ -55,5 +68,13 @@ export const api = {
 export const win = {
   minimize: () => inApp && getCurrentWindow().minimize(),
   toggleMaximize: () => inApp && getCurrentWindow().toggleMaximize(),
+  /** Файлы тащат над окном (`over`) и бросают в него. */
+  onDrop: (over: (inside: boolean) => void, drop: (paths: string[]) => void) =>
+    inApp &&
+    getCurrentWindow().onDragDropEvent(({ payload }) => {
+      if (payload.type === "enter") over(payload.paths.length > 0);
+      else if (payload.type !== "over") over(false);
+      if (payload.type === "drop") drop(payload.paths);
+    }),
   close: () => inApp && getCurrentWindow().close(),
 };

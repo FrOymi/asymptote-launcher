@@ -1,13 +1,14 @@
 //! Команды, которые вызывает интерфейс (`src/lib/api.ts`). Логика — в ядре, здесь только связка.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use asymptote_core::content;
 use asymptote_core::{
-    AuthFailure, CancellationToken, CoreError, DeviceCode, GameEvent, GameEventCallback, GameId, Instance, Loader,
+    AuthFailure, CancellationToken, ContentItem, ContentKind, ContentPlace, CoreError, DeviceCode, GameEvent, GameEventCallback, GameId, Instance, Loader,
     LoaderChoice, MicrosoftSession, PlayerProfile,
-    ProgressCallback, ProgressEvent, RepairReport, VersionManifest,
+    InstalledContent, ProgressCallback, ProgressEvent, RepairReport, SearchPage, VersionManifest,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -44,6 +45,18 @@ impl Target {
             Self::Version(id) => core.plain_game_dir(id)?,
             Self::Build(id) => core.paths().instance_dir(&core.instance(id)?.id),
         })
+    }
+
+    fn place(&self, state: &AppState) -> AppResult<ContentPlace> {
+        let core = state.core();
+        let (game_version, loader) = match self {
+            Self::Version(id) => (id.clone(), None),
+            Self::Build(id) => {
+                let build = core.instance(id)?;
+                (build.version_id, build.loader.map(|loader| loader.kind))
+            }
+        };
+        Ok(ContentPlace { game_dir: self.game_dir(state)?, game_version, loader })
     }
 
     /// Id версии для установки и запуска (у сборки с модами он свой) и память, заданная сборке.
@@ -321,7 +334,8 @@ fn version_is_running(state: &AppState, version_id: &str) -> AppResult<bool> {
 }
 
 fn target_is_busy(state: &AppState, target: &str) -> bool {
-    lock(&state.jobs).contains_key(target) || lock(&state.running).values().any(|running| running == target)
+    let content = format!("{target}/"); // так начинаются ключи установки модов
+    lock(&state.jobs).keys().any(|key| key == target || key.starts_with(&content)) || lock(&state.running).values().any(|running| running == target)
 }
 
 // ---- удаление и сборки ----
@@ -380,6 +394,88 @@ async fn move_to_trash(dir: PathBuf) -> AppResult<()> {
     }
 }
 
+// ---- моды, ресурспаки, шейдеры ----
+
+#[tauri::command(async)]
+pub fn content(state: State<'_, AppState>, target: String, kind: ContentKind) -> AppResult<Vec<ContentItem>> {
+    Ok(content::list(&Target::parse(&target)?.place(&state)?, kind)?)
+}
+
+#[derive(Serialize)]
+pub struct AddedContent {
+    /// Куда попали файлы, по одному на файл.
+    added: Vec<ContentKind>,
+    /// Почему не вышло с остальными (первая причина).
+    error: Option<AppError>,
+}
+
+/// Копирует перетащенные в окно файлы, каждый в свою папку.
+#[tauri::command(async)]
+pub fn add_content(state: State<'_, AppState>, target: String, paths: Vec<PathBuf>) -> AppResult<AddedContent> {
+    let place = Target::parse(&target)?.place(&state)?;
+    let mut result = AddedContent { added: Vec::new(), error: None };
+    for path in paths {
+        match content::add(&place, &path, &trash_file) {
+            Ok(kind) => result.added.push(kind),
+            Err(err) => result.error = result.error.or(Some(err.into())),
+        }
+    }
+    Ok(result)
+}
+
+fn trash_file(path: &Path) -> std::io::Result<()> {
+    trash::delete(path).map_err(std::io::Error::other)
+}
+
+/// Файлы идущей игры не трогаем: Java держит их открытыми.
+fn check_not_running(state: &AppState, target: &str) -> AppResult<()> {
+    if lock(&state.running).values().any(|running| running == target) {
+        return Err(AppError::busy("the game is running"));
+    }
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn enable_mod(state: State<'_, AppState>, target: String, file: String, enabled: bool) -> AppResult<()> {
+    check_not_running(&state, &target)?;
+    Ok(content::set_enabled(&Target::parse(&target)?.place(&state)?, &file, enabled)?)
+}
+
+/// Файл уходит в корзину.
+#[tauri::command]
+pub async fn remove_content(state: State<'_, AppState>, target: String, kind: ContentKind, file: String) -> AppResult<()> {
+    check_not_running(&state, &target)?;
+    move_to_trash(content::existing_file(&Target::parse(&target)?.place(&state)?, kind, &file)?).await
+}
+
+#[tauri::command]
+pub async fn search_content(state: State<'_, AppState>, target: String, kind: ContentKind, query: String, offset: u32) -> AppResult<SearchPage> {
+    let place = Target::parse(&target)?.place(&state)?;
+    Ok(state.core().search_content(&place, kind, &query, offset).await?)
+}
+
+/// Id проектов с сайта, которые уже стоят.
+#[tauri::command]
+pub async fn installed_projects(state: State<'_, AppState>, target: String, kind: ContentKind) -> AppResult<Vec<String>> {
+    let place = Target::parse(&target)?.place(&state)?;
+    Ok(state.core().installed_projects(&place, kind).await?)
+}
+
+/// Ход загрузки приходит событием `job` с ключом `<target>/<project>`, по нему же её отменяют.
+#[tauri::command]
+pub async fn install_content(app: AppHandle, state: State<'_, AppState>, target: String, kind: ContentKind, project: String) -> AppResult<InstalledContent> {
+    let place = Target::parse(&target)?.place(&state)?;
+    let job = Job::start(&state, &format!("{target}/{project}"))?;
+    Ok(state.core().install_content(&place, kind, &project, &trash_file, job.progress(&app), job.cancel.clone()).await?)
+}
+
+/// Страница проекта в браузере. Адрес собирает ядро, чтобы команда не могла открыть что угодно.
+#[tauri::command(async)]
+pub fn open_project(app: AppHandle, kind: ContentKind, project: String) -> AppResult<()> {
+    let url = content::modrinth::project_page(kind, &project)?;
+    app.opener().open_url(url, None::<&str>).map_err(|err| AppError::new("io", err.to_string()))
+}
+
 // ---- обслуживание и папки ----
 
 #[tauri::command]
@@ -391,12 +487,15 @@ pub async fn repair_launcher(app: AppHandle, state: State<'_, AppState>) -> AppR
     Ok(state.core().repair_launcher(job.progress(&app), job.cancel.clone()).await?)
 }
 
-/// Открывает игровую папку (миры, моды) или, без `target`, папку лаунчера. Проводник может ответить не сразу
+/// Открывает игровую папку (миры, моды), одну из папок внутри неё (`kind`) или, без `target`, папку лаунчера. Проводник может ответить не сразу
 /// (например, показать своё сообщение), поэтому команда не должна выполняться в главном потоке.
 #[tauri::command(async)]
-pub fn open_folder(app: AppHandle, state: State<'_, AppState>, target: Option<String>) -> AppResult<()> {
+pub fn open_folder(app: AppHandle, state: State<'_, AppState>, target: Option<String>, kind: Option<ContentKind>) -> AppResult<()> {
     let dir = match target {
-        Some(target) => Target::parse(&target)?.game_dir(&state)?,
+        Some(target) => {
+            let place = Target::parse(&target)?.place(&state)?;
+            kind.map_or_else(|| place.game_dir.clone(), |kind| place.dir(kind))
+        }
         None => state.core().paths().root().to_path_buf(),
     };
     std::fs::create_dir_all(&dir)?;

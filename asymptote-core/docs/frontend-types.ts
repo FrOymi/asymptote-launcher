@@ -53,6 +53,9 @@ export type CoreErrorKind =
   | "invalid_name"
   | "instance_not_found"
   | "loader_failed"
+  | "unsupported_content"   // файл не похож ни на мод, ни на ресурспак, ни на шейдеры
+  | "mods_need_loader"
+  | "nothing_suitable"      // на сайте нет файла для этой версии игры
   // вход через Microsoft
   | "auth_not_configured"
   | "auth_app_not_approved"
@@ -125,4 +128,36 @@ export interface VersionEntry {
 export interface VersionManifest {
   latest: { release: string; snapshot: string };
   versions: VersionEntry[];
+}
+
+// ---- моды, ресурспаки, шейдеры ----
+
+export type ContentKind = "mods" | "resourcepacks" | "shaders";
+
+export interface ContentItem {
+  file: string;                  // имя файла в папке, оно же ключ для действий
+  name: string;
+  version: string | null;
+  size: number;                  // 0 у папок
+  enabled: boolean;
+  wrongLoader: LoaderKind | null; // мод для другого загрузчика
+}
+
+export interface FoundProject {
+  id: string;
+  title: string;
+  description: string;
+  author: string;
+  icon: string | null;
+  downloads: number;
+}
+
+export interface SearchPage {
+  found: FoundProject[];
+  total: number;
+}
+
+export interface InstalledContent {
+  names: string[];               // первое — выбранное, остальное понадобилось ему
+  missing: string[];             // нужное, чего на сайте нет
 }

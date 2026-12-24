@@ -1,7 +1,7 @@
 // Поддельная программа для браузера: позволяет менять дизайн без Rust и без скачивания игры.
 // Ведёт себя как настоящая (загрузка идёт, игра запускается, вход проходит), но ничего не сохраняет.
 
-import type { Bootstrap, Build, GameEvent, JobEvent, LoaderChoice, Manifest, Settings, Stage, VersionKind } from "./types";
+import type { Bootstrap, Build, ContentItem, ContentKind, FoundProject, GameEvent, JobEvent, LoaderChoice, Manifest, Settings, Stage, VersionKind } from "./types";
 
 type Handler = (payload: unknown) => void;
 const handlers: Record<string, Set<Handler>> = { job: new Set(), game: new Set() };
@@ -122,6 +122,26 @@ function loaderChoices(id: string): LoaderChoice[] {
   ];
 }
 
+const item = (name: string, size: number, more: Partial<ContentItem> = {}): ContentItem => ({
+  file: `${name.toLowerCase().replaceAll(" ", "-")}.jar`, name, version: "1.4.2", size: size * 1e6, enabled: true, wrongLoader: null, ...more,
+});
+const contents: Record<string, ContentItem[]> = {
+  "b:tehno/mods": [item("Applied Energistics 2", 4.6), item("Create", 14.1), item("JourneyMap", 5.2, { enabled: false }), item("Sodium", 1.5, { wrongLoader: "fabric" })],
+};
+const SITE: Record<ContentKind, string[]> = {
+  mods: ["Fabric API", "Sodium", "Iris Shaders", "Entity Culling", "Lithium", "Mod Menu", "FerriteCore", "Cloth Config API", "JourneyMap", "Create"],
+  resourcepacks: ["Fresh Animations", "Faithful 32x", "Better Leaves", "Dramatic Skys"],
+  shaders: ["Complementary Reimagined", "BSL Shaders", "Photon", "Solas Shader"],
+};
+/** 47 находок, чтобы было что листать. */
+const site = (kind: ContentKind): FoundProject[] => Array.from({ length: 47 }, (_, i) => {
+  const [name, round] = [SITE[kind][i % SITE[kind].length], Math.floor(i / SITE[kind].length)];
+  return {
+    id: `${kind}-${i}`, title: round ? `${name} ${round + 1}` : name, author: "demo", icon: null, downloads: Math.round(27e7 / (i + 1) ** 2),
+    description: "A high-performance replacement which greatly improves frame rates and reduces micro-stutter. ".repeat(1 + (i % 3)),
+  };
+});
+
 let loginAborted = false;
 
 const commands: Record<string, (args: any) => unknown> = {
@@ -152,6 +172,33 @@ const commands: Record<string, (args: any) => unknown> = {
     return builds.find((b) => b.id === a.id);
   },
   delete_build: (a) => void (builds = builds.filter((b) => b.id !== a.id)),
+  content: (a): ContentItem[] => [...(contents[`${a.target}/${a.kind}`] ?? [])].sort((x, y) => x.name.localeCompare(y.name)),
+  add_content: () => ({ added: [], error: null }),
+  enable_mod: (a) => void contents[`${a.target}/mods`].filter((i) => i.file === a.file).forEach((i) => (i.enabled = a.enabled)),
+  remove_content: (a) => void (contents[`${a.target}/${a.kind}`] = contents[`${a.target}/${a.kind}`].filter((i) => i.file !== a.file)),
+  search_content: async (a) => {
+    await sleep(400);
+    if (a.query === "offline") return fail("network");
+    const found = site(a.kind).filter((p) => p.title.toLowerCase().includes(a.query.trim().toLowerCase()));
+    return { found: found.slice(a.offset, a.offset + 20), total: found.length };
+  },
+  installed_projects: (a) => {
+    const names = (contents[`${a.target}/${a.kind}`] ?? []).map((i) => i.name);
+    return site(a.kind).filter((p) => names.includes(p.title)).map((p) => p.id);
+  },
+  install_content: async (a) => {
+    const key = `${a.target}/${a.project}`;
+    const { title } = site(a.kind).find((p) => p.id === a.project)!;
+    cancelled.delete(key);
+    for (let i = 1; i <= 20; i++) {
+      await sleep(60);
+      if (cancelled.has(key)) return fail("cancelled");
+      emit("job", { target: key, event: "download", doneFiles: 0, totalFiles: 1, doneBytes: i * 1e5, totalBytes: 2e6 });
+    }
+    (contents[`${a.target}/${a.kind}`] ??= []).push(item(title, 2));
+    return { names: title === "Mod Menu" ? [title, "Text Placeholder API"] : [title], missing: [] };
+  },
+  open_project: () => undefined,
   repair_launcher: async () => {
     for (let i = 0; i < installed.length; i++) await download("launcher", true);
     return { checkedVersions: installed.length, removedLeftovers: 2 };

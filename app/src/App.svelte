@@ -9,6 +9,7 @@
   import { errorText, toError } from "./lib/errors";
   import { t } from "./lib/i18n.svelte";
   import AddVersion from "./screens/AddVersion.svelte";
+  import Content from "./screens/Content.svelte";
   import Home from "./screens/Home.svelte";
   import Login from "./screens/Login.svelte";
   import SettingsNav from "./screens/SettingsNav.svelte";
@@ -77,10 +78,11 @@
       <ModeSwitch />
     </aside>
     <main>
-      {#if app.screen === "home"}<Home />{:else if app.screen === "add"}<AddVersion />{:else}<Settings />{/if}
+      {#if app.screen === "home"}<Home />{:else if app.screen === "content"}<Content />{:else if app.screen === "add"}<AddVersion />{:else}<Settings />{/if}
     </main>
   </div>
   {#if shown && app.loginOpen}<Login />{/if}
+  {#if app.content.dropping && app.current}<div class="drop"><p>{t().content.drop(app.current.title)}</p></div>{/if}
   {#if app.toast}
     <div class={["toast", { error: app.toast.error }]} role="status" transition:fade={{ duration: isStill() ? 0 : 140 }}>
       <p class="selectable">{app.toast.text}</p>
@@ -109,6 +111,11 @@
   .skip { position: fixed; inset: 0; outline: none; cursor: default; }
   .failure { position: relative; display: grid; gap: 16px; }
   .failure h1, .failure p { padding: 0 var(--pad); max-width: 640px; }
+  .drop {
+    position: fixed; inset: 12px; z-index: 20; display: grid; place-items: center; padding: 32px; text-align: center; pointer-events: none;
+    background: color-mix(in srgb, var(--bg) 92%, transparent); border: 1px dashed var(--accent); border-radius: var(--radius);
+  }
+  .drop p { font: 420 var(--text-xl) / 1.05 var(--font-display); overflow-wrap: anywhere; }
   .toast {
     position: fixed; right: 24px; bottom: 24px; z-index: 30; max-width: 420px;
     display: flex; align-items: baseline; gap: 20px; padding: 14px 18px;

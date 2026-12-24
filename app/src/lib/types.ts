@@ -46,6 +46,26 @@ export interface Library {
   builds: Build[];
 }
 
+export type ContentKind = "mods" | "resourcepacks" | "shaders";
+export interface ContentItem {
+  /** Имя файла, оно же ключ */
+  file: string;
+  name: string;
+  version: string | null;
+  size: number;
+  enabled: boolean;
+  /** Мод сделан для этого загрузчика и здесь не заработает */
+  wrongLoader: LoaderKind | null;
+}
+export interface FoundProject {
+  id: string;
+  title: string;
+  description: string;
+  author: string;
+  icon: string | null;
+  downloads: number;
+}
+
 export interface Filter {
   release: boolean;
   snapshot: boolean;

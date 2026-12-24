@@ -26,6 +26,7 @@
 //! С чего начать чтение кода — в `docs/ARCHITECTURE.md`.
 
 pub mod auth;
+pub mod content;
 pub mod download;
 pub mod error;
 pub mod games;
@@ -51,6 +52,8 @@ use serde::Serialize;
 
 pub use auth::microsoft::{AuthEndpoints, BrowserLogin, DeviceCode, MicrosoftAuth, MicrosoftSession, PlayerProfile};
 pub use auth::{is_valid_username, Account};
+pub use content::modrinth::{FoundProject, InstalledContent, SearchPage};
+pub use content::{ContentItem, ContentKind, ContentPlace};
 pub use download::{DownloadTask, Downloader, VerifyMode};
 pub use error::{AuthFailure, CoreError, IoContext, Result};
 pub use games::{GameEvent, GameEventCallback, GameId, GameManager, RunningGameInfo};
@@ -81,6 +84,7 @@ pub struct Core {
     auth_endpoints: AuthEndpoints,
     loader_endpoints: LoaderEndpoints,
     loader_catalog: loaders::catalog::Catalog,
+    modrinth: content::modrinth::Modrinth,
     /// Установки идут по одной: две параллельные записали бы одни и те же файлы одновременно.
     install_lock: tokio::sync::Mutex<()>,
 }
@@ -104,6 +108,7 @@ impl Core {
             auth_endpoints: AuthEndpoints::default(),
             loader_endpoints: LoaderEndpoints::default(),
             loader_catalog: Default::default(),
+            modrinth: Default::default(),
             install_lock: tokio::sync::Mutex::new(()),
         })
     }
@@ -151,6 +156,12 @@ impl Core {
     /// Другие адреса загрузчиков модов.
     pub fn with_loader_endpoints(mut self, endpoints: LoaderEndpoints) -> Self {
         self.loader_endpoints = endpoints;
+        self
+    }
+
+    /// Другой адрес Modrinth.
+    pub fn with_modrinth_url(mut self, url: impl Into<String>) -> Self {
+        self.modrinth.api = url.into();
         self
     }
 
@@ -229,6 +240,32 @@ impl Core {
         let here = self.paths.install_marker(id).is_file() && self.paths.version_json(id).is_file();
         // Версию игры, на которой стоит загрузчик, могли удалить отдельно.
         here && loaders::describe(&self.paths, id).is_none_or(|d| self.paths.version_json(&d.game_version).is_file())
+    }
+
+    // ---- моды, ресурспаки, шейдеры ----
+    // Действия с файлами в папке — в модуле `content`, здесь только то, чему нужна сеть.
+
+    /// Поиск на Modrinth: только то, что подходит версии игры и загрузчику.
+    pub async fn search_content(&self, place: &ContentPlace, kind: ContentKind, query: &str, offset: u32) -> Result<SearchPage> {
+        self.modrinth.search(&self.http, place, kind, query, offset).await
+    }
+
+    /// Id проектов Modrinth, которые уже стоят.
+    pub async fn installed_projects(&self, place: &ContentPlace, kind: ContentKind) -> Result<Vec<String>> {
+        self.modrinth.installed(&self.http, place, kind).await
+    }
+
+    /// Ставит проект с Modrinth вместе с тем, без чего он не работает.
+    pub async fn install_content(
+        &self,
+        place: &ContentPlace,
+        kind: ContentKind,
+        project: &str,
+        to_trash: content::ToTrash<'_>,
+        progress: ProgressCallback,
+        cancel: CancellationToken,
+    ) -> Result<InstalledContent> {
+        self.modrinth.install(&self.downloader, place, kind, project, to_trash, &progress, &cancel).await
     }
 
     // ---- загрузчики модов ----

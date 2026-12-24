@@ -14,7 +14,7 @@
 </script>
 
 {#snippet row(entry: Entry)}
-  {@const active = app.screen === "home" && app.current?.target === entry.target}
+  {@const active = (app.screen === "home" || app.screen === "content") && app.current?.target === entry.target}
   <button class={["row", { active }]} aria-current={active} onclick={() => app.select(entry.target)}>
     <span class="title">{entry.title}</span>
     <span class={["status", { live: entry.target in app.running || entry.target in app.jobs }]}>{status(entry)}</span>
