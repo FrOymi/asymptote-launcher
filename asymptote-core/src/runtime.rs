@@ -243,6 +243,7 @@ fn plan_install(root: &Path, manifest: &ComponentManifest) -> Result<InstallPlan
 }
 
 /// Не даём ссылке указывать за пределы папки рантайма (`../../..`) или на абсолютный путь.
+#[cfg(any(unix, test))]
 fn link_stays_inside(link_relative: &str, target: &str) -> bool {
     if target.is_empty() || target.starts_with(['/', '\\']) || target.contains(':') {
         return false;

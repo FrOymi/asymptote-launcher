@@ -145,7 +145,6 @@ const ru = {
 
   login: {
     title: "Вход в аккаунт",
-    forAuthor: "Автору лаунчера: как подключить вход, написано в docs/MICROSOFT.md.",
     again: "Microsoft просит войти заново.", signIn: "Войти", later: "Позже",
     window: "Войдите в окне Microsoft.", useCode: "Не получается? Войти по коду",
     enterCode: "Введите этот код на странице Microsoft.", copied: "Код скопирован, вставьте его в браузере.",

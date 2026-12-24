@@ -63,7 +63,6 @@
 <Modal title={t().login.title} onclose={() => app.closeLogin()}>
   {#if error}
     <p>{errorText(error)}</p>
-    {#if error.kind === "auth_not_configured"}<p class="muted">{t().login.forAuthor}</p>{/if}
     <div class="actions">
       {#if error.kind !== "auth_not_configured"}<button class="btn solid" onclick={step === "code" ? withCode : withWindow}>{t().retry}</button>{/if}
       <button class="btn" onclick={() => app.closeLogin()}>{t().close}</button>

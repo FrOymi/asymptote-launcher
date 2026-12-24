@@ -136,7 +136,6 @@ const en: Texts = {
 
   login: {
     title: "Sign in",
-    forAuthor: "For the launcher's author: see docs/MICROSOFT.md to set up sign-in.",
     again: "Microsoft asks you to sign in again.", signIn: "Sign in", later: "Later",
     window: "Use the Microsoft window to sign in.", useCode: "Not working? Use a code",
     enterCode: "Enter this code on the Microsoft page.", copied: "Code copied, paste it in your browser.",

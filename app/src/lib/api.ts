@@ -4,18 +4,19 @@
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { mockInvoke, mockListen } from "./mock";
 import type {
   AppError, Bootstrap, ContentItem, ContentKind, DeviceCode, FoundProject, GameEvent, InstalledContent, JobEvent, Library, Loader, LoaderChoice, Manifest, PackVersion, Profile, Settings, ShaderMod,
 } from "./types";
 
 export const inApp = "__TAURI_INTERNALS__" in window;
+// В готовый лаунчер имитация не попадает
+const mock = import.meta.env.MODE === "production" ? null : import("./mock");
 
 const invoke = <T>(command: string, args?: Record<string, unknown>): Promise<T> =>
-  inApp ? tauriInvoke<T>(command, args) : (mockInvoke(command, args ?? {}) as Promise<T>);
+  inApp || !mock ? tauriInvoke<T>(command, args) : (mock.then((m) => m.mockInvoke(command, args ?? {})) as Promise<T>);
 
 const subscribe = <T>(name: string, handler: (payload: T) => void) =>
-  inApp ? listen<T>(name, (e) => handler(e.payload)) : mockListen(name, handler as (payload: unknown) => void);
+  inApp || !mock ? listen<T>(name, (e) => handler(e.payload)) : mock.then((m) => m.mockListen(name, handler as (payload: unknown) => void));
 
 export const api = {
   bootstrap: () => invoke<Bootstrap>("bootstrap"),
