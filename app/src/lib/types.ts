@@ -50,8 +50,8 @@ export interface Settings {
   javaPath: string | null;
   jvmArgs: string;
   afterLaunch: "keep" | "hide";
+  animations: boolean;
   introAnimation: boolean;
-  liveBackground: boolean;
   theme: Theme | null;
   dataDir: string | null;
 }

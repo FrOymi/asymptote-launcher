@@ -103,11 +103,11 @@
 
     <div class="field">
       <h2>{t().settings.animation}</h2>
-      <Check bind:checked={app.settings.introAnimation} onchange={save}>{t().settings.intro}</Check>
-      <Check bind:checked={app.settings.liveBackground} onchange={save}>
-        {t().settings.stars}
-        <span class="note">{t().settings.starsNote}</span>
+      <Check bind:checked={app.settings.animations} onchange={() => app.applyAnimations()}>
+        {t().settings.animations}
+        <span class="note">{t().settings.animationsNote}</span>
       </Check>
+      {#if s.animations}<Check bind:checked={app.settings.introAnimation} onchange={save}>{t().settings.intro}</Check>{/if}
     </div>
   </div>
 

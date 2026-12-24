@@ -108,6 +108,5 @@ input[type="range"]::-webkit-slider-thumb {
 ::-webkit-scrollbar-thumb { background: var(--line); }
 ::-webkit-scrollbar-thumb:hover { background: var(--muted); }
 
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { transition: none !important; animation: none !important; }
-}
+/* Анимации выключены в настройках или в системе (motion.ts) */
+:root.still :is(*, *::before, *::after) { transition: none !important; animation: none !important; }

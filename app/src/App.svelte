@@ -2,6 +2,7 @@
   import { onMount, tick } from "svelte";
   import { fade } from "svelte/transition";
   import { setLight, setTheme } from "./design/light";
+  import { isStill, setAnimations } from "./design/motion";
   import { Scene } from "./design/scene";
   import { DEFAULT_THEME } from "./design/themes";
   import { app } from "./lib/app.svelte";
@@ -35,7 +36,8 @@
       }
       // Главный экран уже собран, но ещё невидим: по нему сцена узнаёт, где в конце встанут линии.
       await tick();
-      if (app.settings.introAnimation) await scene.playIntro();
+      setAnimations(app.settings.animations);
+      if (app.settings.introAnimation && !isStill()) await scene.playIntro();
       else scene.begin();
       shown = true;
     })();
@@ -50,8 +52,8 @@
   $effect(() => app.scene?.setLinesVisible(app.screen === "home"));
   // Пока идёт игра, видеокарта нужна ей: фон замирает, и только по линиям тихо течёт свет.
   const playing = $derived(app.screen === "home" && !!app.current && app.current.target in app.running && !starting);
-  $effect(() => app.scene?.setLinked(playing && app.settings.liveBackground));
-  $effect(() => app.scene?.setPaused(Object.keys(app.running).some((target) => !(target in app.starting)) || app.settings?.liveBackground === false));
+  $effect(() => app.scene?.setLinked(playing));
+  $effect(() => app.scene?.setPaused(Object.keys(app.running).some((target) => !(target in app.starting))));
 </script>
 
 <svelte:window
@@ -80,7 +82,7 @@
   </div>
   {#if shown && app.loginOpen}<Login />{/if}
   {#if app.toast}
-    <div class={["toast", { error: app.toast.error }]} role="status" transition:fade={{ duration: 140 }}>
+    <div class={["toast", { error: app.toast.error }]} role="status" transition:fade={{ duration: isStill() ? 0 : 140 }}>
       <p class="selectable">{app.toast.text}</p>
       <button class="link" onclick={() => (app.toast = null)}>{t().close}</button>
     </div>

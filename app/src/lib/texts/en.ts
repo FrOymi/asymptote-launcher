@@ -99,7 +99,7 @@ const en: Texts = {
     pickFolder: "Choose another", openFolder: "Open", resetFolder: "Back to default",
     folderNote: "Worlds and versions will stay in the old folder.",
     repair: "Repair", repairNote: "Try this if the game does not start.", repairing: "Checking files", repairButton: "Repair launcher",
-    animation: "Animation", intro: "Play the intro on startup", stars: "Moving stars in the background", starsNote: "Turn off if the launcher is slow.",
+    animation: "Animation", intro: "Play the intro on startup", animations: "Turn on animations", animationsNote: "Turn off if the launcher is slow.",
     signedInAs: "You are signed in as",
     otherAccount: "Use another account", signOut: "Sign out",
     accountNote: "You need an account to play online.", signIn: "Sign in with Microsoft",

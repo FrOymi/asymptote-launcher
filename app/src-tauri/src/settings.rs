@@ -95,9 +95,11 @@ pub struct Settings {
     pub jvm_args: String,
     pub after_launch: AfterLaunch,
 
+    /// Все анимации лаунчера; выключают на слабых компьютерах. Раньше поле называлось `liveBackground` и отвечало только за фон.
+    #[serde(alias = "liveBackground")]
+    pub animations: bool,
+    /// Заставка при запуске, если анимации включены.
     pub intro_animation: bool,
-    /// Звёзды на фоне медленно движутся; выключают на слабых компьютерах.
-    pub live_background: bool,
     /// `None` — цвета по умолчанию (`src/design/themes.ts`).
     pub theme: Option<Theme>,
 
@@ -119,8 +121,8 @@ impl Default for Settings {
             java_path: None,
             jvm_args: String::new(),
             after_launch: AfterLaunch::Hide,
+            animations: true,
             intro_animation: true,
-            live_background: true,
             theme: None,
             data_dir: None,
         }
@@ -218,10 +220,10 @@ mod tests {
     fn first_start_is_offline_and_old_files_are_readable() {
         assert_eq!(Settings::default().mode, Mode::Offline);
         let path = std::env::temp_dir().join(format!("asymptote-settings-{}.json", std::process::id()));
-        std::fs::write(&path, r#"{ "nick": "Steve", "removedField": 1 }"#).unwrap();
+        std::fs::write(&path, r#"{ "nick": "Steve", "liveBackground": false, "removedField": 1 }"#).unwrap();
         let settings: Settings = read_json(&path).unwrap().unwrap();
         assert_eq!(settings.nick, "Steve");
-        assert!(settings.intro_animation);
+        assert!(settings.intro_animation && !settings.animations);
         assert_eq!(settings.after_launch, AfterLaunch::Hide);
         std::fs::remove_file(path).unwrap();
     }

@@ -14,10 +14,12 @@
 // Слои от дальнего к ближнему: небо, туманность, звезда и холмы (рисуются один раз в кэш) → звёзды → сетка → линии.
 // В покое сцена дрейфует с пониженной частотой кадров, а в неактивном окне замирает. Во время игры остаётся только тихий
 // свет на линиях.
+// Если анимации выключены (motion.ts), сцена — неподвижная картинка: перерисовывается, только когда меняется её вид.
 // Если компьютер не успевает, сцена сама переходит в лёгкий режим (см. `watchSpeed`).
 
 import { mix, rotate } from "./color";
 import { onLight } from "./light";
+import { isStill, onMotionChange } from "./motion";
 import type { Tokens } from "./themes";
 
 const GRID_STEP = 56;
@@ -217,7 +219,6 @@ export class Scene {
   private colors: Tokens | null = null;
   private level = 0;
   private cleanup: (() => void)[] = [];
-  private still = matchMedia("(prefers-reduced-motion: reduce)");
 
   constructor(private canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext("2d", { alpha: false })!;
@@ -241,7 +242,7 @@ export class Scene {
 
     const wake = () => this.wake();
     const move = (e: PointerEvent) => {
-      if (this.still.matches || this.paused) return;
+      if (isStill() || this.paused) return;
       this.look.toX = e.clientX / this.width - 0.5;
       this.look.toY = e.clientY / this.height - 0.5;
       this.wake();
@@ -252,6 +253,7 @@ export class Scene {
       () => observer.disconnect(),
       () => window.removeEventListener("focus", wake),
       () => window.removeEventListener("pointermove", move),
+      onMotionChange(() => this.motionChanged()),
       onLight((tokens, level) => {
         this.colors = tokens;
         this.level = level;
@@ -278,7 +280,7 @@ export class Scene {
    *  Звезда с самого начала на своём месте. Промис завершается, когда пора показать интерфейс. */
   playIntro(): Promise<void> {
     this.begin();
-    if (this.still.matches) return Promise.resolve();
+    if (isStill()) return Promise.resolve();
     this.introBend = this.height * 34;
     Object.assign(this.view, { x0: this.width * 0.3, axis: this.target.axis, bend: this.introBend, gap: 150, lines: 1 });
     return new Promise((resolve) => {
@@ -302,24 +304,35 @@ export class Scene {
     this.wake();
   }
 
+  private motionChanged() {
+    if (isStill()) {
+      this.skipIntro();
+      for (const spring of [this.speed, this.boost, this.stream, this.link]) spring.jump(0);
+      for (const key of Object.keys(this.motion) as (keyof View)[]) this.motion[key] = 0;
+      this.look = { x: 0, y: 0, toX: 0, toY: 0 };
+      this.gridAlpha = GRID_HOME;
+    }
+    this.setProgress(this.progress);
+  }
+
   /** `progress`: null — покой, 0..1 — идёт загрузка (линии сближаются вместе с ней). */
   setProgress(progress: number | null) {
     this.progress = progress;
     this.aim();
-    this.targetSpeed = progress === null || this.still.matches ? 0 : 0.5;
+    this.targetSpeed = progress === null || isStill() ? 0 : 0.5;
     this.wake();
   }
 
-  /** Чем больше загружено, тем ближе линии друг к другу по всей длине. */
+  /** Чем больше загружено, тем ближе линии друг к другу по всей длине. Без анимаций ход виден только по процентам. */
   private aim() {
-    const done = this.progress ?? 0;
+    const done = isStill() ? 0 : (this.progress ?? 0);
     this.target.gap = GAP * (1 - (1 - GAP_LEFT) * done);
     this.target.bend = BEND * (1 - (1 - BEND_LEFT) * done);
   }
 
   /** Короткий рывок к звезде: игра запускается. */
   rush() {
-    if (this.still.matches) return;
+    if (isStill()) return;
     this.boost.velocity += RUSH;
     this.wake();
   }
@@ -389,10 +402,11 @@ export class Scene {
     this.last = now;
 
     let moving = false;
-    const ease = this.still.matches ? 1 : 1 - Math.exp(-LOOK_SPEED * dt);
+    const still = isStill();
+    const ease = 1 - Math.exp(-LOOK_SPEED * dt);
     if (!this.intro) {
       for (const key of Object.keys(this.view) as (keyof View)[]) {
-        if (this.still.matches) {
+        if (still) {
           this.view[key] = this.target[key];
           continue;
         }
@@ -448,13 +462,13 @@ export class Scene {
 
     const rush = this.pace;
     // В лёгком режиме тихого потока нет: слабому компьютеру видеокарта нужна для игры.
-    if (this.link.step(this.linked && !this.lite && !this.still.matches ? 1 : 0, CALM.stream, dt, 0.004)) moving = true;
+    if (this.link.step(this.linked && !this.lite && !still ? 1 : 0, CALM.stream, dt, 0.004)) moving = true;
     const link = this.link.at;
     if (this.stream.step(Math.min(1, Math.max(rush / 0.3, LINK.light * link)), CALM.stream, dt, 0.004)) moving = true;
     this.flow = (this.flow + ((FLOW_SPEED * rush) / (rush + 0.6) + LINK.speed * link) * dt) % WAVE;
 
     const active = moving || rush > 0;
-    const drifting = !this.still.matches && !this.paused && document.hasFocus() && !document.hidden;
+    const drifting = !still && !this.paused && document.hasFocus() && !document.hidden;
     this.travel += (rush + (drifting ? DRIFT : 0)) * dt;
 
     this.draw(head);

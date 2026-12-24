@@ -1,6 +1,7 @@
 // Состояние интерфейса и действия над ним. Экраны читают `app` и вызывают его методы, сами с программой не общаются.
 
 import { setLight, setTheme } from "../design/light";
+import { setAnimations } from "../design/motion";
 import type { Scene } from "../design/scene";
 import { DEFAULT_THEME, type Theme } from "../design/themes";
 import { api } from "./api";
@@ -209,6 +210,11 @@ class App {
   setTheme(theme: Theme) {
     this.settings.theme = theme;
     setTheme($state.snapshot(theme));
+    this.save();
+  }
+
+  applyAnimations() {
+    setAnimations(this.settings.animations);
     this.save();
   }
 

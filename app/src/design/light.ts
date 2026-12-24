@@ -4,6 +4,7 @@
 // записываются в CSS-переменные, поэтому компоненты о режимах ничего не знают.
 
 import { mix, toHex, toLab } from "./color";
+import { isStill } from "./motion";
 import { derive, type Theme, type Tokens } from "./themes";
 
 /** Звезда разгорается дольше, чем гаснет. */
@@ -58,7 +59,7 @@ export function setTheme(next: Theme) {
 
 export function setLight(target: number, instant = false) {
   cancelAnimationFrame(frame);
-  if (instant || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  if (instant || isStill()) {
     level = target;
     apply();
     return;

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isStill } from "../design/motion";
   import { app } from "../lib/app.svelte";
   import { t } from "../lib/i18n.svelte";
   import { SECTIONS } from "./sections";
@@ -10,7 +11,7 @@
   </button>
   <h2>{t().settings.title}</h2>
   {#each SECTIONS as id (id)}
-    <button class="row" onclick={() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth" })}>{t().settings[id]}</button>
+    <button class="row" onclick={() => document.getElementById(id)?.scrollIntoView({ behavior: isStill() ? "auto" : "smooth" })}>{t().settings[id]}</button>
   {/each}
 </nav>
 
