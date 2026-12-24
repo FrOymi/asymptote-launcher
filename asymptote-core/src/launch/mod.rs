@@ -144,6 +144,9 @@ pub fn build_command(inputs: &LaunchInputs) -> Result<LaunchCommand> {
     if legacy {
         args.extend(expand(&legacy_jvm_arguments(), &ctx, &vars));
     } else {
+        // Forge по этому имени прячет от модов файл самой игры. Он у нас общий и назван по версии игры, а не по Forge.
+        let mut vars = vars.clone();
+        vars.insert("version_name", version.jar_id().to_string());
         args.extend(expand(&version.arguments.jvm, &ctx, &vars));
     }
     if let Some(mb) = settings.min_memory_mb {

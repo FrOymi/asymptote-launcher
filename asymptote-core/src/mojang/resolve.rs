@@ -72,6 +72,8 @@ pub struct ResolvedArguments {
     pub jvm: Vec<Argument>,
     pub game: Vec<Argument>,
     pub default_user_jvm: Vec<Argument>,
+    /// Аргументы игры заданы одной строкой (`minecraftArguments`): такая строка всегда полная.
+    pub legacy: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -165,17 +167,25 @@ impl ResolvedVersion {
 
     /// Слияние по `inheritsFrom`: `self` — потомок (loader), `parent` — ванильная версия.
     /// Потомок главнее: его библиотеки идут первыми и вытесняют одноимённые из родителя,
-    /// аргументы объединяются (сначала родителя, потом потомка).
+    /// аргументы объединяются (сначала родителя, потом потомка). Исключение — старый формат: строка
+    /// `minecraftArguments` у Forge повторяет все аргументы игры, поэтому заменяет родительскую.
     pub fn inherit(self, parent: ResolvedVersion) -> ResolvedVersion {
         let jar = self.jar.clone().or_else(|| Some(parent.jar_id().to_string()));
 
         let own_keys: HashSet<String> = self.libraries.iter().map(ResolvedLibrary::key).collect();
         let mut libraries = self.libraries;
+        // Старый Forge перечисляет и библиотеки самой игры, но без проверочных сумм: у родителя они есть.
+        for lib in libraries.iter_mut().filter(|lib| lib.file.as_ref().is_some_and(|file| file.sha1.is_none())) {
+            if let Some(same) = parent.libraries.iter().find(|p| p.name == lib.name && p.key() == lib.key()) {
+                *lib = same.clone();
+            }
+        }
         libraries.extend(parent.libraries.into_iter().filter(|lib| !own_keys.contains(&lib.key())));
 
         let mut jvm = parent.arguments.jvm;
         jvm.extend(self.arguments.jvm);
-        let mut game = parent.arguments.game;
+        let legacy = self.arguments.legacy;
+        let mut game = if legacy { Vec::new() } else { parent.arguments.game };
         game.extend(self.arguments.game);
         let mut default_user_jvm = parent.arguments.default_user_jvm;
         default_user_jvm.extend(self.arguments.default_user_jvm);
@@ -191,7 +201,7 @@ impl ResolvedVersion {
             asset_index: self.asset_index.or(parent.asset_index),
             logging: self.logging.or(parent.logging),
             java: self.java.or(parent.java),
-            arguments: ResolvedArguments { jvm, game, default_user_jvm },
+            arguments: ResolvedArguments { jvm, game, default_user_jvm, legacy: legacy || parent.arguments.legacy },
         }
     }
 
@@ -231,6 +241,7 @@ fn resolve_arguments(raw: &RawVersion) -> ResolvedArguments {
             jvm: args.jvm.clone(),
             game: args.game.clone(),
             default_user_jvm: args.default_user_jvm.clone(),
+            legacy: false,
         };
     }
     if let Some(legacy) = &raw.minecraft_arguments {
@@ -238,12 +249,13 @@ fn resolve_arguments(raw: &RawVersion) -> ResolvedArguments {
             jvm: Vec::new(), // JVM-аргументы старых версий лаунчер добавляет сам (см. launch)
             game: legacy.split_whitespace().map(|s| Argument::Plain(s.to_string())).collect(),
             default_user_jvm: Vec::new(),
+            legacy: true,
         };
     }
     ResolvedArguments::default()
 }
 
-fn resolve_libraries(raw: &[RawLibrary], platform: &Platform) -> Result<Vec<ResolvedLibrary>> {
+pub(crate) fn resolve_libraries(raw: &[RawLibrary], platform: &Platform) -> Result<Vec<ResolvedLibrary>> {
     let no_features = HashSet::new();
     let ctx = RuleContext { platform, features: &no_features };
     let mut out = Vec::new();
@@ -266,7 +278,7 @@ fn resolve_libraries(raw: &[RawLibrary], platform: &Platform) -> Result<Vec<Reso
             // Нет блока downloads вообще (Fabric, старый Forge): всё берём из Maven-координат.
             None if downloads.is_none() && lib.natives.is_none() => {
                 let path = checked_relative_path(maven_path(&lib.name, None)?)?;
-                let file = FileSpec { url: join_url(base_url, &path), sha1: None, size: None };
+                let file = FileSpec { url: join_url(base_url, &path), sha1: lib.sha1.clone(), size: lib.size };
                 out.push(ResolvedLibrary {
                     name: lib.name.clone(),
                     path,
@@ -456,6 +468,21 @@ mod tests {
         assert_eq!(merged.arguments.jvm.len(), parent.arguments.jvm.len() + 1);
         assert!(matches!(merged.arguments.jvm.last(), Some(Argument::Plain(s)) if s.starts_with("-DFabricMcEmu")));
         merged.validate().unwrap();
+    }
+
+    #[test]
+    fn old_forge_replaces_game_arguments_and_borrows_checksums() {
+        let forge = r#"{
+            "id": "1.7.10-forge-x", "inheritsFrom": "1.7.10", "mainClass": "net.minecraft.launchwrapper.Launch",
+            "minecraftArguments": "--username ${auth_player_name} --tweakClass FMLTweaker",
+            "libraries": [{"name": "org.lwjgl.lwjgl:lwjgl:2.9.1"}, {"name": "net.minecraft:launchwrapper:1.12", "sha1": "ab"}]
+        }"#;
+        let parent = resolve(LEGACY, &windows());
+        let expected = parent.libraries.iter().find(|l| l.name == "org.lwjgl.lwjgl:lwjgl:2.9.1").unwrap().file.clone();
+        let merged = resolve(forge, &windows()).inherit(parent);
+        assert_eq!(merged.arguments.game.len(), 4, "the parent's arguments must not be repeated");
+        assert_eq!(merged.libraries[0].file, expected);
+        assert_eq!(merged.libraries[1].file.as_ref().unwrap().sha1.as_deref(), Some("ab"));
     }
 
     #[test]

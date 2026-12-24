@@ -10,6 +10,7 @@ export type InstallStage =
   | "assets"           // звуки, языки и т.д.
   | "natives"          // распаковка нативных библиотек (старые версии)
   | "javaRuntime"      // скачивание Java от Mojang (только если её ещё нет)
+  | "modLoader"        // Forge и NeoForge собирают свои файлы
   | "done";
 
 export type ProgressEvent =
@@ -51,6 +52,7 @@ export type CoreErrorKind =
   | "java_runtime_unavailable"
   | "invalid_name"
   | "instance_not_found"
+  | "loader_failed"
   // вход через Microsoft
   | "auth_not_configured"
   | "auth_app_not_approved"
@@ -82,6 +84,30 @@ export interface LaunchSettings {
   resolution: { width: number; height: number } | null;
   launcherName: string;
   launcherVersion: string;
+}
+
+// ---- сборки и загрузчики модов ----
+
+export type LoaderKind = "fabric" | "quilt" | "forge" | "neoforge";
+
+export interface Loader {
+  kind: LoaderKind;
+  version: string;
+}
+
+export interface Instance {
+  id: string;                    // имя папки
+  name: string;
+  versionId: string;             // версия игры
+  loader: Loader | null;         // null — игра без модов
+  maxMemoryMb: number | null;
+  createdAt: number;             // секунды с 1970 года
+}
+
+export interface LoaderChoice {
+  kind: LoaderKind;
+  versions: string[];            // от новых к старым; пусто — сайт не ответил
+  recommended: string | null;
 }
 
 // ---- список версий Mojang ----

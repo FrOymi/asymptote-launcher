@@ -3,6 +3,7 @@
 //!   cargo run --example version_matrix -- scan
 //!   cargo run --example version_matrix -- launch --sample
 //!   cargo run --example version_matrix -- launch 1.7.10 1.12.2 26.1 --seconds 40
+//!   cargo run --example version_matrix -- launch 1.21.1+fabric 1.20.1+forge 1.21.1+neoforge
 //!
 //! `scan` (дешёвый, без гигабайтов): скачивает ТОЛЬКО манифесты всех версий и индексы ассетов,
 //! затем для каждой версии проверяет: разбирается ли манифест, собирается ли команда запуска,
@@ -38,7 +39,8 @@ Usage: version_matrix [options] <command> [version ids...]
 
 Commands:
   scan                 check manifests of ALL versions (no game files are downloaded)
-  launch [ids...]      install and launch versions, wait N seconds, report alive/crashed
+  launch [ids...]      install and launch versions, wait N seconds, report alive/crashed;
+                       <id>+fabric|quilt|forge|neoforge adds the advised mod loader
 
 Options:
   --root DIR           data folder (default: asymptote-core/target/version-matrix)
@@ -471,6 +473,24 @@ async fn launch(core: &Core, opts: &Options) -> AnyResult<()> {
     Ok(())
 }
 
+/// `1.21.1+fabric` → версия с загрузчиком, который советует его сайт.
+async fn with_loader(core: &Core, id: &str) -> AnyResult<String> {
+    let Some((game, name)) = id.split_once('+') else { return Ok(id.to_string()) };
+    let choices = core.loader_choices(game).await;
+    let found = choices.into_iter().find(|c| format!("{:?}", c.kind).eq_ignore_ascii_case(name));
+    let (kind, version) = found.and_then(|c| Some((c.kind, c.recommended?))).ok_or("no such loader for this version")?;
+    println!("  {name} {version}");
+    let build = asymptote_core::Instance {
+        id: String::new(),
+        name: String::new(),
+        version_id: game.to_string(),
+        loader: Some(asymptote_core::Loader { kind, version }),
+        max_memory_mb: None,
+        created_at: 0,
+    };
+    Ok(core.prepare_build(&build)?)
+}
+
 async fn run_one(core: &Core, id: &str, opts: &Options) -> LaunchRow {
     let started = Instant::now();
     let fail = |result: &str, detail: String| LaunchRow {
@@ -488,7 +508,11 @@ async fn run_one(core: &Core, id: &str, opts: &Options) -> LaunchRow {
             println!("  [{stage_id}] {stage:?}");
         }
     });
-    let version = match core.install_version(id, progress, CancellationToken::new()).await {
+    let install_id = match with_loader(core, id).await {
+        Ok(id) => id,
+        Err(err) => return fail("NO_LOADER", err.to_string()),
+    };
+    let version = match core.install_version(&install_id, progress, CancellationToken::new()).await {
         Ok(v) => v,
         Err(err) => return fail("INSTALL_FAILED", format!("{}: {err}", err.kind())),
     };

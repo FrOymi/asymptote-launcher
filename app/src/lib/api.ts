@@ -5,7 +5,7 @@ import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { mockInvoke, mockListen } from "./mock";
-import type { Bootstrap, Build, DeviceCode, GameEvent, JobEvent, Library, Manifest, Profile, Settings } from "./types";
+import type { Bootstrap, DeviceCode, GameEvent, JobEvent, Library, Loader, LoaderChoice, Manifest, Profile, Settings } from "./types";
 
 export const inApp = "__TAURI_INTERNALS__" in window;
 
@@ -19,6 +19,7 @@ export const api = {
   bootstrap: () => invoke<Bootstrap>("bootstrap"),
   refreshVersions: () => invoke<Manifest>("refresh_versions"),
   library: () => invoke<Library>("library"),
+  loaderChoices: (versionId: string) => invoke<LoaderChoice[]>("loader_choices", { versionId }),
   saveSettings: (settings: Settings) => invoke<void>("save_settings", { settings }),
 
   play: (target: string) => invoke<{ gameId: number; disconnected: boolean }>("play", { target }),
@@ -27,9 +28,10 @@ export const api = {
   killGame: (gameId: number) => invoke<boolean>("kill_game", { gameId }),
 
   deleteVersion: (id: string, withWorlds: boolean) => invoke<void>("delete_version", { id, withWorlds }),
-  createBuild: (name: string, versionId: string) => invoke<Build>("create_build", { name, versionId }),
+  createBuild: (name: string, versionId: string, loader: Loader | null) =>
+    invoke<{ id: string }>("create_build", { name, versionId, loader }),
   updateBuild: (id: string, name: string, maxMemoryMb: number | null) =>
-    invoke<Build>("update_build", { id, name, maxMemoryMb }),
+    invoke<void>("update_build", { id, name, maxMemoryMb }),
   deleteBuild: (id: string) => invoke<void>("delete_build", { id }),
 
   repairLauncher: () => invoke<{ checkedVersions: number; removedLeftovers: number }>("repair_launcher"),

@@ -82,6 +82,8 @@ pub struct RawArtifact {
 #[derive(Debug, Clone, Deserialize)]
 pub struct RawDownloads {
     pub client: Option<RawArtifact>,
+    /// Таблица имён Mojang: по ней Forge и NeoForge собирают свои файлы.
+    pub client_mappings: Option<RawArtifact>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -91,6 +93,9 @@ pub struct RawLibrary {
     pub downloads: Option<RawLibraryDownloads>,
     /// База Maven-репозитория для библиотек без блока `downloads` (так делают Fabric и старый Forge).
     pub url: Option<String>,
+    /// Проверка для библиотек без блока `downloads`.
+    pub sha1: Option<String>,
+    pub size: Option<u64>,
     #[serde(default)]
     pub rules: Vec<Rule>,
     /// Старый формат нативок: `{"windows": "natives-windows"}`.

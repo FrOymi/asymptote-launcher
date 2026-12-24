@@ -66,7 +66,7 @@ async fn old_versions_keep_worlds_in_the_game_folder() {
     let (account, settings) = (Account::offline("Steve"), LaunchSettings::default());
 
     let mut homes = Vec::new();
-    let build = core.create_instance("Другая", "old-wrapper").unwrap();
+    let build = core.create_instance("Другая", "old-wrapper", None).unwrap();
     let dirs = [core.plain_game_dir("old-wrapper").unwrap(), core.paths().instance_dir(&build.id)];
     for n in [0, 1, 0] {
         let dir = dirs[n].clone();
@@ -121,8 +121,8 @@ async fn instances_share_files_but_not_folders() {
     let fake = FakeMojang::start().await;
     let root = tempfile::tempdir().unwrap();
     let core = fake.core(root.path());
-    let one = core.create_instance("Технологии", "legacy-ok").unwrap();
-    let two = core.create_instance("Магия", "legacy-ok").unwrap();
+    let one = core.create_instance("Технологии", "legacy-ok", None).unwrap();
+    let two = core.create_instance("Магия", "legacy-ok", None).unwrap();
     let version = core.ensure_installed(&one.version_id, noop_progress(), CancellationToken::new()).await.unwrap();
 
     let settings = LaunchSettings::default();

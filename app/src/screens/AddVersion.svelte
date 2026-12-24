@@ -3,7 +3,8 @@
   import { app } from "../lib/app.svelte";
   import { formatDate } from "../lib/format";
   import { t } from "../lib/i18n.svelte";
-  import type { Filter, VersionKind } from "../lib/types";
+  import { LOADERS, loaderName } from "../lib/loaders";
+  import type { Filter, LoaderChoice, LoaderKind, VersionKind } from "../lib/types";
   import Check from "../ui/Check.svelte";
 
   const FILTERS: { key: keyof Filter; kind: VersionKind }[] = [
@@ -35,6 +36,33 @@
   const visible = $derived(found.slice(first, first + Math.ceil(height / ROW) + 9));
   const version = $derived(app.manifest?.versions.find((v) => v.id === chosen) ?? null);
   const installed = $derived(!!chosen && app.installed.includes(chosen));
+
+  // Загрузчики модов. Выбранный вид остаётся и при переходе к другой версии игры, если он для неё есть.
+  let choices = $state.raw<LoaderChoice[] | null>(null);
+  let kind = $state<LoaderKind | "">("");
+  let picked = $state("");
+  const choice = $derived(choices?.find((c) => c.kind === kind && c.versions.length) ?? null);
+  const loader = $derived(
+    choice && { kind: choice.kind, version: choice.versions.includes(picked) ? picked : (choice.recommended ?? choice.versions[0]) },
+  );
+  const defaultName = $derived(loader && `${LOADERS[loader.kind]} ${chosen}`);
+
+  $effect(() => {
+    const id = chosen;
+    choices = null;
+    if (!id) return;
+    // Стрелками пролистывают десятки версий: спрашиваем, только когда остановились.
+    const timer = setTimeout(async () => {
+      const found = await app.loaderChoices(id).catch(() => []);
+      if (id === chosen) choices = found;
+    }, 200);
+    return () => clearTimeout(timer);
+  });
+
+  function add() {
+    // Пока список загрузчиков не пришёл, выбранный раньше вид нельзя молча отбросить.
+    if (chosen && !(kind && !choices)) void app.add(chosen, name.trim() || (defaultName ?? ""), loader);
+  }
 
   function reset() {
     if (list) list.scrollTop = 0;
@@ -90,12 +118,31 @@
     {/if}
   </div>
 
-  <form onsubmit={(e) => (e.preventDefault(), chosen && void app.add(chosen, name))}>
+  <form onsubmit={(e) => (e.preventDefault(), add())}>
     {#if version}
       <h1 class="chosen">{version.id}</h1>
+      <label class="muted" for="loader">{t().add.loader}</label>
+      <select id="loader" class="input" value={choices ? (choice?.kind ?? "") : kind} onchange={(e) => ((kind = e.currentTarget.value as LoaderKind | ""), (picked = ""))}>
+        <option value="">{t().add.noLoader}</option>
+        {#each choices ?? [] as c (c.kind)}
+          <option value={c.kind} disabled={!c.versions.length}>{c.versions.length ? LOADERS[c.kind] : t().add.silent(LOADERS[c.kind])}</option>
+        {/each}
+        {#if !choices}
+          {#if kind}<option value={kind}>{LOADERS[kind]}</option>{/if}
+          <option disabled value="-">{t().add.searching}</option>
+        {/if}
+      </select>
+      {#if choice && loader}
+        <label class="muted" for="loader-version">{t().add.loaderVersion(LOADERS[choice.kind])}</label>
+        <select id="loader-version" class="input" value={loader.version} onchange={(e) => (picked = e.currentTarget.value)}>
+          {#each choice.versions as v (v)}
+            <option value={v}>{loaderName(v, version.id)}{v === choice.recommended ? `, ${t().add.advised}` : ""}</option>
+          {/each}
+        </select>
+      {/if}
       <label class="muted" for="name">{t().add.buildName}</label>
-      <input id="name" class="input" bind:value={name} maxlength="40" placeholder={t().add.optional} autocomplete="off" />
-      <button class="btn solid">{name.trim() ? t().add.create : installed ? t().add.go : t().add.download}</button>
+      <input id="name" class="input" bind:value={name} maxlength="40" placeholder={defaultName ?? t().add.optional} autocomplete="off" />
+      <button class="btn solid" disabled={!!kind && !choices}>{name.trim() || loader ? t().add.create : installed ? t().add.go : t().add.download}</button>
     {:else}
       <p class="muted">{t().add.choose}</p>
     {/if}
@@ -121,7 +168,9 @@
   .date { text-align: right; font-size: var(--text-s); }
   .note { padding: 24px 16px 16px; max-width: 420px; }
   .list .btn { margin-left: 16px; }
-  form { padding: 24px 32px; border-top: 1px solid var(--edge); border-left: 1px solid var(--edge); display: flex; flex-direction: column; gap: 10px; }
+  form { padding: 24px 32px; border-top: 1px solid var(--edge); border-left: 1px solid var(--edge); display: flex; flex-direction: column; gap: 10px; overflow-y: auto; }
+  form > * { flex: none; }
+  form .input + label { margin-top: 6px; }
   .chosen { font-size: 72px; overflow-wrap: anywhere; margin-bottom: 14px; }
   form .btn { margin-top: 10px; }
 </style>

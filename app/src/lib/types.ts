@@ -17,13 +17,29 @@ export interface Manifest {
   versions: VersionEntry[];
 }
 
+export type LoaderKind = "fabric" | "quilt" | "forge" | "neoforge";
+export interface Loader {
+  kind: LoaderKind;
+  version: string;
+}
+/** Пустой список версий — сайт загрузчика не ответил. */
+export interface LoaderChoice {
+  kind: LoaderKind;
+  versions: string[];
+  recommended: string | null;
+}
+
 /** Сборка: своя папка с мирами и модами поверх общей версии. */
 export interface Build {
   id: string;
   name: string;
   versionId: string;
+  /** `null` — игра без модов */
+  loader: Loader | null;
   maxMemoryMb: number | null;
   createdAt: number;
+  /** Всё скачано, можно играть */
+  installed: boolean;
 }
 export interface Library {
   installed: string[];
@@ -77,7 +93,7 @@ export interface Bootstrap {
   appVersion: string;
 }
 
-export type Stage = "resolvingVersion" | "coreFiles" | "assets" | "natives" | "javaRuntime" | "done";
+export type Stage = "resolvingVersion" | "coreFiles" | "assets" | "natives" | "javaRuntime" | "modLoader" | "done";
 export type JobEvent = { target: string } & (
   | { event: "stage"; stage: Stage }
   | { event: "download"; doneFiles: number; totalFiles: number; doneBytes: number; totalBytes: number }

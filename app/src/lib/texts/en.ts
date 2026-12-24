@@ -29,12 +29,13 @@ const en: Texts = {
 
   home: {
     buildOn: (version) => `Instance on ${version}`,
+    buildWith: (version, loader) => `Instance on ${version} with ${loader}`,
     version: "Version",
     willDownload: "downloads on first launch",
     neverPlayed: "not played yet",
     stages: {
       resolvingVersion: "Preparing the file list", coreFiles: "Game files", assets: "Sounds and resources", natives: "System libraries",
-      javaRuntime: "Java for this version", done: "Starting",
+      javaRuntime: "Java for this version", modLoader: "Mod loader", done: "Starting",
     },
     stopping: "Stopping the download",
     waiting: "Waiting for another download to finish",
@@ -61,6 +62,8 @@ const en: Texts = {
     hidden: (id, kind) => `${id} is in the list, but this kind of version is hidden. Turn on “${kind}” above.`,
     notFound: "There is no such version.",
     chooseKinds: "Choose above which versions to show.",
+    loader: "Mod loader", noLoader: "No mods", searching: "Loading the list", silent: (loader) => `${loader}: no connection`,
+    loaderVersion: (loader) => `${loader} version`, advised: "recommended",
     buildName: "Instance name", optional: "Optional",
     create: "Create instance", go: "Go to version", download: "Download",
     choose: "Choose a version from the list.",
@@ -155,6 +158,7 @@ const en: Texts = {
     invalid_nick: "This name does not work: use 3 to 16 Latin letters, digits or _.",
     invalid_name: "This name does not work: use 1 to 40 characters.",
     instance_not_found: "The folder of this instance was not found. It may have been deleted by hand.",
+    loader_failed: "The mod loader could not be installed. Try again or choose another version of it.",
     busy: "A download or a game is in progress. Wait for it to finish and try again.",
     trash: "Could not move the folder to the Recycle Bin. It may be open in another program.",
     auth_not_configured: "Microsoft sign-in is not set up in this copy of the launcher.",

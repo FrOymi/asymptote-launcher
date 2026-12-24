@@ -15,6 +15,8 @@ pub enum InstallStage {
     Assets,
     Natives,
     JavaRuntime,
+    /// Forge и NeoForge собирают свои файлы.
+    ModLoader,
     Done,
 }
 

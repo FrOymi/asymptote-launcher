@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use asymptote_core::mojang::raw::RawVersion;
 use asymptote_core::{
-    noop_progress, Account, AuthFailure, CancellationToken, Core, CoreError, GameEvent, GameManager, InstallStage, LaunchSettings,
-    LauncherPaths, LogStream, ProgressEvent, Resolution, ResolvedVersion, RunningGameInfo, VersionManifest,
+    noop_progress, Account, AuthFailure, CancellationToken, Core, CoreError, GameEvent, GameManager, InstallStage, Instance,
+    LaunchSettings, LauncherPaths, Loader, LoaderChoice, LoaderKind, LogStream, ProgressEvent, Resolution, ResolvedVersion, RunningGameInfo, VersionManifest,
 };
 use serde_json::json;
 
@@ -48,6 +48,8 @@ async fn public_async_api_returns_send_futures() {
     assert_send(&core.install_version("x", Arc::clone(&progress), cancel.clone()));
     assert_send(&core.repair_version("x", Arc::clone(&progress), cancel.clone()));
     assert_send(&core.ensure_installed("x", Arc::clone(&progress), cancel.clone()));
+    assert_send(&core.loader_choices("x"));
+    assert_send(&core.remove_unused_loaders());
     assert_send(&core.ensure_java(&version, &progress, &cancel));
     assert_send(&core.prepare_launch(&version, &account, dir.path(), &settings));
     assert_send(&core.launch(&version, &account, dir.path(), &settings, Arc::new(|_| {})));
@@ -97,6 +99,19 @@ fn game_events_json() {
     assert_eq!(
         to_json(&RunningGameInfo { game_id: 1, version: "x".into(), pid: None }),
         json!({ "gameId": 1, "version": "x", "pid": null })
+    );
+}
+
+#[test]
+fn build_and_loader_json() {
+    let build: Instance = serde_json::from_value(json!({ "id": "a", "name": "A", "versionId": "1.21.1" })).unwrap();
+    assert_eq!(build.loader, None, "old descriptions have no loader");
+    let loader = Loader { kind: LoaderKind::NeoForge, version: "21.1.77".into() };
+    let value = to_json(&Instance { loader: Some(loader), ..build });
+    assert_eq!(value["loader"], json!({ "kind": "neoforge", "version": "21.1.77" }));
+    assert_eq!(
+        to_json(&LoaderChoice { kind: LoaderKind::Fabric, versions: vec!["0.19.2".into()], recommended: Some("0.19.2".into()) }),
+        json!({ "kind": "fabric", "versions": ["0.19.2"], "recommended": "0.19.2" })
     );
 }
 
@@ -162,6 +177,7 @@ fn frontend_types_cover_every_stage_event_and_error_kind() {
         InstallStage::Assets,
         InstallStage::Natives,
         InstallStage::JavaRuntime,
+        InstallStage::ModLoader,
         InstallStage::Done,
     ] {
         let name = to_json(&stage);
@@ -185,6 +201,7 @@ fn frontend_types_cover_every_stage_event_and_error_kind() {
         CoreError::JavaRuntimeUnavailable { component: "c".into(), platform: "p".into() },
         CoreError::InvalidName("x".into()),
         CoreError::InstanceNotFound("x".into()),
+        CoreError::LoaderFailed { step: "x".into(), reason: "y".into() },
         CoreError::Auth(AuthFailure::NotConfigured),
         CoreError::Auth(AuthFailure::AppNotApproved),
         CoreError::Auth(AuthFailure::AppMisconfigured("x".into())),

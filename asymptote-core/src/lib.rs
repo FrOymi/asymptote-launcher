@@ -33,6 +33,7 @@ pub mod install;
 pub mod instances;
 pub mod java;
 pub mod launch;
+pub mod loaders;
 pub mod mojang;
 mod old_layout;
 pub mod paths;
@@ -56,6 +57,8 @@ pub use games::{GameEvent, GameEventCallback, GameId, GameManager, RunningGameIn
 pub use install::AssetLayout;
 pub use instances::Instance;
 pub use launch::{GameLogLine, GameProcess, LaunchCommand, LaunchSettings, LogCallback, LogStream, Resolution};
+pub use loaders::catalog::LoaderChoice;
+pub use loaders::{Loader, LoaderEndpoints, LoaderKind};
 pub use mojang::manifest::{VersionEntry, VersionKind, VersionManifest};
 pub use mojang::resolve::ResolvedVersion;
 pub use paths::LauncherPaths;
@@ -76,6 +79,8 @@ pub struct Core {
     runtime_index_url: String,
     resources_url: String,
     auth_endpoints: AuthEndpoints,
+    loader_endpoints: LoaderEndpoints,
+    loader_catalog: loaders::catalog::Catalog,
     /// Установки идут по одной: две параллельные записали бы одни и те же файлы одновременно.
     install_lock: tokio::sync::Mutex<()>,
 }
@@ -97,6 +102,8 @@ impl Core {
             runtime_index_url: runtime::RUNTIME_INDEX_URL.to_string(),
             resources_url: install::RESOURCES_URL.to_string(),
             auth_endpoints: AuthEndpoints::default(),
+            loader_endpoints: LoaderEndpoints::default(),
+            loader_catalog: Default::default(),
             install_lock: tokio::sync::Mutex::new(()),
         })
     }
@@ -138,6 +145,12 @@ impl Core {
     /// Другие адреса сервисов входа (тесты).
     pub fn with_auth_endpoints(mut self, endpoints: AuthEndpoints) -> Self {
         self.auth_endpoints = endpoints;
+        self
+    }
+
+    /// Другие адреса загрузчиков модов.
+    pub fn with_loader_endpoints(mut self, endpoints: LoaderEndpoints) -> Self {
+        self.loader_endpoints = endpoints;
         self
     }
 
@@ -183,8 +196,15 @@ impl Core {
         }
     }
 
-    /// Id версий, установленных ЦЕЛИКОМ (есть отметка о завершённой установке). Сеть не нужна.
+    /// Обычные версии, установленные ЦЕЛИКОМ (есть отметка о завершённой установке). Сеть не нужна.
+    /// Версии с загрузчиками модов сюда не входят: они видны только как сборки.
     pub fn installed_versions(&self) -> Result<Vec<String>> {
+        let mut ids = self.installed_ids()?;
+        ids.retain(|id| loaders::describe(&self.paths, id).is_none());
+        Ok(ids)
+    }
+
+    fn installed_ids(&self) -> Result<Vec<String>> {
         let dir = self.paths.versions();
         if !dir.exists() {
             return Ok(Vec::new());
@@ -206,7 +226,42 @@ impl Core {
 
     /// Установлена ли версия целиком (последняя установка дошла до конца).
     pub fn is_installed(&self, id: &str) -> bool {
-        self.paths.install_marker(id).is_file() && self.paths.version_json(id).is_file()
+        let here = self.paths.install_marker(id).is_file() && self.paths.version_json(id).is_file();
+        // Версию игры, на которой стоит загрузчик, могли удалить отдельно.
+        here && loaders::describe(&self.paths, id).is_none_or(|d| self.paths.version_json(&d.game_version).is_file())
+    }
+
+    // ---- загрузчики модов ----
+
+    /// Какие загрузчики модов есть для версии игры. Сайт, который не ответил, виден по пустому списку версий.
+    pub async fn loader_choices(&self, game_version: &str) -> Vec<LoaderChoice> {
+        self.loader_catalog.choices(&self.http, &self.loader_endpoints, game_version).await
+    }
+
+    /// Id версии, которую ставить и запускать для сборки. Дальше с ним работают как с обычной версией.
+    pub fn prepare_build(&self, build: &Instance) -> Result<String> {
+        if let Some(loader) = &build.loader {
+            loaders::register(&self.paths, &build.version_id, loader)?;
+        }
+        Ok(build.launch_id())
+    }
+
+    /// Версия игры, на которой стоит версия с загрузчиком; для обычной — она сама.
+    pub fn game_version(&self, id: &str) -> String {
+        loaders::describe(&self.paths, id).map_or_else(|| id.to_string(), |d| d.game_version)
+    }
+
+    /// Убирает версии с загрузчиками, на которых не осталось сборок. Миров и модов в них нет.
+    pub async fn remove_unused_loaders(&self) -> Result<()> {
+        let used: Vec<String> = self.instances()?.iter().map(Instance::launch_id).collect();
+        let dir = self.paths.versions();
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let id = entry.file_name().to_string_lossy().into_owned();
+            if !used.contains(&id) && loaders::describe(&self.paths, &id).is_some() {
+                self.delete_version(&id).await?;
+            }
+        }
+        Ok(())
     }
 
     /// Читает версию с диска (без сети). Подходит и для версий, добавленных не лаунчером.
@@ -225,7 +280,7 @@ impl Core {
         // Отметка об установке могла пережить сами файлы (чистка диска, антивирус, удаление папок руками).
         if self.is_installed(id) {
             let version = self.load_version(id)?;
-            if install::files_present(&self.paths, &version).await {
+            if install::files_present(&self.paths, &version).await && self.local_files_present(id, &version) {
                 if self.resolve_java(&version).await.is_err() {
                     // Папку Java удалили. Не вышло вернуть (нет сети, нет рантайма для этой системы) — не беда:
                     // в настройках может быть указана своя Java, а если нет, запуск сам сообщит об этом.
@@ -238,6 +293,12 @@ impl Core {
             tracing::warn!(%id, "some files are gone since the installation, restoring them");
         }
         self.install_version(id, progress, cancel).await
+    }
+
+    /// Файлы Forge, которых нет в сети: их собирает или приносит установщик.
+    fn local_files_present(&self, id: &str, version: &ResolvedVersion) -> bool {
+        let mut local = version.libraries.iter().filter(|lib| lib.file.is_none());
+        loaders::describe(&self.paths, id).is_none() || local.all(|lib| self.paths.library_path(&lib.path).is_file())
     }
 
     /// Скачивает манифест (и манифесты родителей), затем все файлы версии и Java. Безопасно повторять:
@@ -287,6 +348,13 @@ impl Core {
             },
         };
 
+        let installer = match loaders::describe(&self.paths, id) {
+            Some(loader) => {
+                loaders::prepare(&self.loader_endpoints, &self.paths, downloader, id, &loader, &cancel).await?
+            }
+            None => None,
+        };
+
         // Цепочка манифестов: сама версия → inheritsFrom (или jar) → ...
         let mut next = Some(id.to_string());
         let mut steps = 0;
@@ -315,6 +383,13 @@ impl Core {
                 tracing::warn!(%err, "falling back to system Java at launch time");
             }
             Err(err) => return Err(err),
+        }
+
+        if let Some(installer) = installer {
+            let java = self.resolve_java(&resolved).await?;
+            let java = (java.as_path(), resolved.java_requirement().major_version);
+            installer.run(&self.paths, &self.platform, downloader, java, &progress, &cancel).await?;
+            loaders::clean(&self.paths, id)?;
         }
 
         let marker = self.paths.install_marker(id);
@@ -380,8 +455,8 @@ impl Core {
     }
 
     /// Новая сборка со своей папкой. Сама игра ставится отдельно (`ensure_installed`).
-    pub fn create_instance(&self, name: &str, version_id: &str) -> Result<Instance> {
-        instances::create(&self.paths, name, version_id)
+    pub fn create_instance(&self, name: &str, version_id: &str, loader: Option<Loader>) -> Result<Instance> {
+        instances::create(&self.paths, name, version_id, loader)
     }
 
     pub fn update_instance(&self, id: &str, name: &str, max_memory_mb: Option<u32>) -> Result<Instance> {
@@ -391,7 +466,8 @@ impl Core {
     /// «Починить лаунчер»: убирает обрывки загрузок и устаревший кэш, затем полностью проверяет каждую
     /// установленную версию вместе с её Java. Миры, сборки и настройки не трогает.
     pub async fn repair_launcher(&self, progress: ProgressCallback, cancel: CancellationToken) -> Result<RepairReport> {
-        let versions = self.installed_versions()?;
+        self.remove_unused_loaders().await?;
+        let versions = self.installed_ids()?;
         let removed_leftovers = {
             let _guard = download::or_cancelled(&cancel, self.install_lock.lock()).await?;
             let roots = [self.paths.libraries(), self.paths.assets(), self.paths.versions(), self.paths.runtimes()];

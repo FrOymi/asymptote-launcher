@@ -95,6 +95,25 @@ h2 { font-size: var(--text-l); line-height: 1.1; letter-spacing: 0.01em; color: 
 }
 .input::placeholder { color: var(--muted); }
 .input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+/* Выпадающий список. Новый WebView2 рисует его целиком нашими цветами, старый и macOS покажут системный. */
+select.input { cursor: pointer; text-overflow: ellipsis; }
+select.input option { background: var(--bg); color: var(--ink); }
+@supports (appearance: base-select) {
+  select.input, select.input::picker(select) { appearance: base-select; }
+  select.input { display: flex; align-items: center; justify-content: space-between; }
+  select.input::picker-icon { color: var(--label); transition: rotate 0.18s; }
+  select.input:open::picker-icon { rotate: 180deg; }
+  select.input::picker(select) {
+    position-try-order: normal; max-height: 300px; margin: 4px 0; padding: 4px; background: var(--panel); color: var(--ink);
+    border: 1px solid var(--edge); border-radius: var(--radius);
+  }
+  select.input option { min-height: 34px; padding: 0 8px; background: none; border-radius: var(--radius); outline: 0; }
+  select.input option:is(:hover, :focus-visible):not(:disabled) { background: var(--hover); }
+  select.input option:checked { font-weight: 600; }
+  select.input option:disabled { color: var(--muted); }
+  select.input option::checkmark { display: none; }
+}
+
 input[type="number"] { appearance: textfield; }
 
 input[type="range"] { appearance: none; background: none; width: 100%; height: 28px; margin: 0; cursor: pointer; }

@@ -7,7 +7,7 @@ import { DEFAULT_THEME, type Theme } from "../design/themes";
 import { api } from "./api";
 import { errorText, toError } from "./errors";
 import { setLanguage, t, type Language } from "./i18n.svelte";
-import type { AppError, Bootstrap, Build, JobEvent, Manifest, Mode, Profile, Settings, Stage, VersionKind } from "./types";
+import type { AppError, Bootstrap, Build, JobEvent, Loader, LoaderChoice, Manifest, Mode, Profile, Settings, Stage, VersionKind } from "./types";
 
 const LOG_LIMIT = 3000;
 /** Пока ждём подтверждения входа, лампа горит вполнакала. */
@@ -20,6 +20,8 @@ export interface Job {
   stage: Stage;
   doneBytes: number;
   totalBytes: number;
+  /** Доля файлов: у части этапов размер заранее неизвестен. */
+  files: number;
   /** Байт в секунду. */
   speed: number;
   /** Программа взялась за загрузку. Пока `false`, она может ждать своей очереди: версии ставятся по одной. */
@@ -43,7 +45,8 @@ const STAGES: Record<Stage, [from: number, to: number]> = {
   coreFiles: [0.02, 0.3],
   assets: [0.3, 0.75],
   natives: [0.75, 0.76],
-  javaRuntime: [0.76, 1],
+  javaRuntime: [0.76, 0.92],
+  modLoader: [0.92, 1],
   done: [1, 1],
 };
 
@@ -77,6 +80,7 @@ class App {
   loginExpired = $state(false);
 
   scene: Scene | null = null;
+  private loaders: Record<string, LoaderChoice[]> = {};
   private toastTimer = 0;
   private saveTimer = 0;
   private saving: Promise<unknown> = Promise.resolve();
@@ -105,7 +109,7 @@ class App {
       versionId: build.versionId,
       title: build.name,
       build,
-      installed: this.installed.includes(build.versionId),
+      installed: build.installed,
       kind: this.kinds.get(build.versionId) ?? null,
     })),
   );
@@ -135,7 +139,7 @@ class App {
 
   progress(job: Job): number {
     const [from, to] = STAGES[job.stage];
-    const part = job.totalBytes > 0 ? Math.min(1, job.doneBytes / job.totalBytes) : 0;
+    const part = job.totalBytes > 0 ? Math.min(1, job.doneBytes / job.totalBytes) : job.files;
     return from + (to - from) * part;
   }
 
@@ -323,7 +327,7 @@ class App {
 
   private async runJob(target: string, kind: Job["kind"], work: () => Promise<void>): Promise<boolean> {
     if (this.jobs[target]) return false;
-    this.jobs[target] = { kind, stage: "resolvingVersion", doneBytes: 0, totalBytes: 0, speed: 0, started: false, cancelling: false };
+    this.jobs[target] = { kind, stage: "resolvingVersion", doneBytes: 0, totalBytes: 0, files: 0, speed: 0, started: false, cancelling: false };
     const done = await this.attempt(work);
     delete this.jobs[target];
     delete this.speedMark[target];
@@ -336,12 +340,13 @@ class App {
     if (!job) return;
     job.started = true;
     if (event.event === "stage") {
-      Object.assign(job, { stage: event.stage, doneBytes: 0, totalBytes: 0 });
+      Object.assign(job, { stage: event.stage, doneBytes: 0, totalBytes: 0, files: 0 });
       delete this.speedMark[event.target];
       return;
     }
     job.doneBytes = event.doneBytes;
     job.totalBytes = event.totalBytes;
+    job.files = event.totalFiles ? event.doneFiles / event.totalFiles : 0;
     const now = performance.now();
     const mark = this.speedMark[event.target];
     if (!mark) this.speedMark[event.target] = { at: now, bytes: event.doneBytes };
@@ -384,18 +389,27 @@ class App {
 
   // ---- сборки и удаление ----
 
+  /** Загрузчики модов для версии игры. Полный ответ запоминаем, неполный в следующий раз спросим снова. */
+  async loaderChoices(versionId: string): Promise<LoaderChoice[]> {
+    const known = this.loaders[versionId];
+    if (known) return known;
+    const choices = await api.loaderChoices(versionId);
+    if (choices.every((c) => c.versions.length)) this.loaders[versionId] = choices;
+    return choices;
+  }
+
   /** Добавляет версию или, если задано имя, новую сборку, и начинает загрузку. */
-  async add(versionId: string, name: string) {
+  async add(versionId: string, name: string, loader: Loader | null) {
     let target = `v:${versionId}`;
     if (name.trim()) {
       const created = await this.attempt(async () => {
-        target = `b:${(await api.createBuild(name, versionId)).id}`;
+        target = `b:${(await api.createBuild(name, versionId, loader)).id}`;
         await this.refreshLibrary();
       });
       if (!created) return;
     }
     this.select(target);
-    if (!this.installed.includes(versionId)) await this.install(target);
+    if (!this.current?.installed) await this.install(target);
   }
 
   async updateBuild(id: string, name: string, maxMemoryMb: number | null) {

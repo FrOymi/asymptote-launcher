@@ -61,6 +61,10 @@ pub enum CoreError {
     #[error("instance '{0}' was not found")]
     InstanceNotFound(String),
 
+    /// Forge или NeoForge не смог собрать свои файлы.
+    #[error("mod loader installation failed at {step}: {reason}")]
+    LoaderFailed { step: String, reason: String },
+
     #[error("Microsoft sign-in failed: {0}")]
     Auth(AuthFailure),
 
@@ -136,6 +140,7 @@ impl CoreError {
             CoreError::JavaRuntimeUnavailable { .. } => "java_runtime_unavailable",
             CoreError::InvalidName(_) => "invalid_name",
             CoreError::InstanceNotFound(_) => "instance_not_found",
+            CoreError::LoaderFailed { .. } => "loader_failed",
             CoreError::Auth(failure) => failure.kind(),
             CoreError::Cancelled => "cancelled",
         }

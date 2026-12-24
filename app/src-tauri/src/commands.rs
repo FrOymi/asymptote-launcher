@@ -5,7 +5,8 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use asymptote_core::{
-    AuthFailure, CancellationToken, CoreError, DeviceCode, GameEvent, GameEventCallback, GameId, Instance, MicrosoftSession, PlayerProfile,
+    AuthFailure, CancellationToken, CoreError, DeviceCode, GameEvent, GameEventCallback, GameId, Instance, Loader,
+    LoaderChoice, MicrosoftSession, PlayerProfile,
     ProgressCallback, ProgressEvent, RepairReport, VersionManifest,
 };
 use serde::{Deserialize, Serialize};
@@ -37,14 +38,22 @@ impl Target {
         }
     }
 
-    /// Id версии, игровая папка и своя память сборки.
-    fn resolve(&self, state: &AppState) -> AppResult<(String, PathBuf, Option<u32>)> {
+    fn game_dir(&self, state: &AppState) -> AppResult<PathBuf> {
         let core = state.core();
         Ok(match self {
-            Self::Version(id) => (id.clone(), core.plain_game_dir(id)?, None),
+            Self::Version(id) => core.plain_game_dir(id)?,
+            Self::Build(id) => core.paths().instance_dir(&core.instance(id)?.id),
+        })
+    }
+
+    /// Id версии для установки и запуска (у сборки с модами он свой) и память, заданная сборке.
+    fn version(&self, state: &AppState) -> AppResult<(String, Option<u32>)> {
+        let core = state.core();
+        Ok(match self {
+            Self::Version(id) => (id.clone(), None),
             Self::Build(id) => {
                 let build = core.instance(id)?;
-                (build.version_id, core.paths().instance_dir(&build.id), build.max_memory_mb)
+                (core.prepare_build(&build)?, build.max_memory_mb)
             }
         })
     }
@@ -107,7 +116,15 @@ impl Drop for Job<'_> {
 #[serde(rename_all = "camelCase")]
 pub struct Library {
     installed: Vec<String>,
-    builds: Vec<Instance>,
+    builds: Vec<LibraryBuild>,
+}
+
+#[derive(Serialize)]
+pub struct LibraryBuild {
+    #[serde(flatten)]
+    build: Instance,
+    /// Всё скачано: можно играть без интернета.
+    installed: bool,
 }
 
 #[derive(Serialize)]
@@ -139,7 +156,8 @@ pub struct Bootstrap {
 
 fn read_library(state: &AppState) -> AppResult<Library> {
     let core = state.core();
-    Ok(Library { installed: core.installed_versions()?, builds: core.instances()? })
+    let builds = core.instances()?.into_iter().map(|build| LibraryBuild { installed: core.is_installed(&build.launch_id()), build }).collect();
+    Ok(Library { installed: core.installed_versions()?, builds })
 }
 
 /// Всё, что нужно первому экрану, одним запросом и без сети.
@@ -167,6 +185,12 @@ pub fn bootstrap(state: State<'_, AppState>) -> AppResult<Bootstrap> {
 #[tauri::command]
 pub async fn refresh_versions(state: State<'_, AppState>) -> AppResult<VersionManifest> {
     Ok(state.core().fetch_version_list().await?)
+}
+
+/// Какие загрузчики модов можно поставить на эту версию игры.
+#[tauri::command]
+pub async fn loader_choices(state: State<'_, AppState>, version_id: String) -> AppResult<Vec<LoaderChoice>> {
+    Ok(state.core().loader_choices(&version_id).await)
 }
 
 #[tauri::command(async)]
@@ -202,7 +226,8 @@ pub struct PlayResult {
 pub async fn play(app: AppHandle, state: State<'_, AppState>, target: String) -> AppResult<PlayResult> {
     let what = Target::parse(&target)?;
     let job = Job::start(&state, &target)?;
-    let (version_id, game_dir, build_memory) = what.resolve(&state)?;
+    let game_dir = what.game_dir(&state)?;
+    let (version_id, build_memory) = what.version(&state)?;
     if lock(&state.running).values().any(|running| *running == target) {
         return Err(AppError::busy("already running"));
     }
@@ -263,7 +288,7 @@ fn on_game_event(app: &AppHandle, target: &str, event: GameEvent) {
 pub async fn install(app: AppHandle, state: State<'_, AppState>, target: String, repair: bool) -> AppResult<()> {
     let what = Target::parse(&target)?;
     let job = Job::start(&state, &target)?;
-    let (version_id, ..) = what.resolve(&state)?;
+    let (version_id, _) = what.version(&state)?;
     if repair && version_is_running(&state, &version_id)? {
         return Err(AppError::busy("the version is running"));
     }
@@ -288,9 +313,11 @@ pub fn kill_game(state: State<'_, AppState>, game_id: GameId) -> bool {
     state.games.kill(game_id)
 }
 
-/// Запущена ли версия — сама по себе или внутри сборки: её файлы сейчас нельзя трогать.
+/// Запущена ли версия — сама по себе или внутри сборки, пусть даже с модами: её файлы сейчас нельзя трогать.
 fn version_is_running(state: &AppState, version_id: &str) -> AppResult<bool> {
-    Ok(state.games.running().iter().any(|game| game.version == version_id))
+    let core = state.core();
+    let wanted = core.game_version(version_id);
+    Ok(state.games.running().iter().any(|game| core.game_version(&game.version) == wanted))
 }
 
 fn target_is_busy(state: &AppState, target: &str) -> bool {
@@ -314,8 +341,8 @@ pub async fn delete_version(state: State<'_, AppState>, id: String, with_worlds:
 }
 
 #[tauri::command(async)]
-pub fn create_build(state: State<'_, AppState>, name: String, version_id: String) -> AppResult<Instance> {
-    Ok(state.core().create_instance(&name, &version_id)?)
+pub fn create_build(state: State<'_, AppState>, name: String, version_id: String, loader: Option<Loader>) -> AppResult<Instance> {
+    Ok(state.core().create_instance(&name, &version_id, loader)?)
 }
 
 #[tauri::command(async)]
@@ -331,7 +358,14 @@ pub async fn delete_build(state: State<'_, AppState>, id: String) -> AppResult<(
     }
     let core = state.core();
     let build = core.instance(&id)?;
-    move_to_trash(core.paths().instance_dir(&build.id)).await
+    move_to_trash(core.paths().instance_dir(&build.id)).await?;
+    // Другая загрузка может идти долго, ждать её незачем: лишнее уберёт «Починить лаунчер».
+    if build.loader.is_some() && lock(&state.jobs).is_empty() {
+        if let Err(err) = core.remove_unused_loaders().await {
+            tracing::warn!(%err, "cannot remove the unused loader");
+        }
+    }
+    Ok(())
 }
 
 async fn move_to_trash(dir: PathBuf) -> AppResult<()> {
@@ -362,7 +396,7 @@ pub async fn repair_launcher(app: AppHandle, state: State<'_, AppState>) -> AppR
 #[tauri::command(async)]
 pub fn open_folder(app: AppHandle, state: State<'_, AppState>, target: Option<String>) -> AppResult<()> {
     let dir = match target {
-        Some(target) => Target::parse(&target)?.resolve(&state)?.1,
+        Some(target) => Target::parse(&target)?.game_dir(&state)?,
         None => state.core().paths().root().to_path_buf(),
     };
     std::fs::create_dir_all(&dir)?;

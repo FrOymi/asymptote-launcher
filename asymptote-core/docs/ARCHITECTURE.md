@@ -40,6 +40,9 @@
 | `java.rs` | Поиск Java, уже установленной в системе. |
 | `auth/mod.rs` | `Account` и офлайн-аккаунт. |
 | `auth/microsoft.rs` | Вход через Microsoft: окно или короткий код → Xbox Live → XSTS → Minecraft → профиль. |
+| `loaders/mod.rs` | Fabric, Quilt, Forge, NeoForge: описание `loader.json` и подготовка манифеста версии. |
+| `loaders/catalog.rs` | Какие загрузчики и каких версий есть для версии игры, какую советовать. |
+| `loaders/installer.rs` | Разбор установщика Forge и NeoForge и выполнение его шагов. |
 | `instances.rs` | Сборки: создание, список, переименование. |
 | `old_layout.rs` | Переезд со старого устройства папок (`instances/default`, `games/`) на папку для каждой версии. |
 | `store.rs` | Чтение и надёжная запись небольших JSON-файлов. |
@@ -75,10 +78,12 @@
 ```
 блокировка установок (по одной за раз)
  → список версий Mojang
+ → версия с загрузчиком модов: loaders::prepare пишет её манифест (у Forge — из установщика)
  → для версии и её родителей (inheritsFrom/jar): скачать <версия>.json
  → version::load_resolved  (raw → resolve → слияние с родителем)  =  ResolvedVersion
  → install_files_with:  [client.jar + библиотеки + логи + индекс ассетов] → [объекты ассетов] → [нативки]
  → runtime::ensure_runtime_from  (Java Mojang; если платформа не поддержана — это не ошибка)
+ → Forge и NeoForge: loaders::installer::Installer::run собирает недостающие файлы с помощью Java
  → отметка versions/<id>/.asymptote-installed
 ```
 
@@ -112,10 +117,10 @@ Java: LaunchSettings.java_path → рантайм Mojang → Java из сист�
 **Новая `feature`** (например, быстрый вход в мир). Добавить поля в `LaunchSettings`, включить feature в
 `enabled_features`, подставить значения в `build_variables`. Условные аргументы манифеста заработают сами.
 
-**Fabric / Quilt.** Получить JSON профиля загрузчика (у проекта есть публичный API), записать в
-`versions/<id>/<id>.json`, вызвать `install_version(id)`: ядро не найдёт `id` в списке Mojang, но найдёт файл,
-подтянет ванильного родителя по `inheritsFrom` и поставит всё необходимое. Для Forge/NeoForge этого мало: их
-установщики запускают процессоры, это отдельная большая задача.
+**Загрузчики модов.** Сборка помнит версию игры и загрузчик (`Instance::loader`). `Core::prepare_build` записывает
+`versions/<игра>-<загрузчик>-<номер>/loader.json` и возвращает id этой папки, дальше это обычная версия с `inheritsFrom`.
+Новый загрузчик: вариант в `LoaderKind`, список версий в `catalog.rs`, манифест в `loaders::prepare`.
+Версии с загрузчиками не видны в `installed_versions` и уходят вместе с последней сборкой (`remove_unused_loaders`).
 
 **Вход через Microsoft.** Уже есть: `Core::microsoft_auth(client_id)` → `browser_login` → `finish_browser_login` (окно) или
 `start` → `wait` (короткий код), позже `refresh`. Токены ядро не
@@ -147,9 +152,9 @@ Java: LaunchSettings.java_path → рантайм Mojang → Java из сист�
   всех версий не делался, но выборочные проверки включают старые раскладки ассетов.
 * Тесты (`cargo test`) идут без интернета: вместо Mojang поддельный сервер (`tests/common/mod.rs`, `FakeMojang`),
   вместо Java — скрипт. Они проверяют логику, но не реальные ответы Mojang.
-* **Не проверялось на реальных данных:** macOS и Linux; Fabric/Quilt (слияние по `inheritsFrom` проверено
-  только тестами на выдуманных профилях); не-ASCII символы в пути данных (см. «Известные риски»).
-* **Не сделано:** установка Fabric/Forge, `lzma`-загрузка рантаймов.
+* Загрузчики модов проверены настоящей установкой и запуском на Windows (`version_matrix launch 1.20.1+forge`), без модов.
+* **Не проверялось на реальных данных:** macOS и Linux; не-ASCII символы в пути данных (см. «Известные риски»).
+* **Не сделано:** `lzma`-загрузка рантаймов.
 * **Вход через Microsoft** проверен только на поддельных серверах (`tests/microsoft_login.rs`): для настоящей проверки
   нужен одобренный id приложения.
 

@@ -2,6 +2,8 @@
   import { app, type Entry, type Job } from "../lib/app.svelte";
   import { isValidNick, lastPlayedText, megabytes } from "../lib/format";
   import { t } from "../lib/i18n.svelte";
+  import { LOADERS } from "../lib/loaders";
+  import type { Build } from "../lib/types";
   import PlayButton from "../ui/PlayButton.svelte";
   import EditBuild from "./EditBuild.svelte";
   import Log from "./Log.svelte";
@@ -32,8 +34,11 @@
     return Math.round(Math.min(BIGGEST, Math.max(SMALLEST, (TITLE_WIDTH / width) * 98)));
   });
 
+  const buildText = ({ versionId, loader }: Build) =>
+    loader ? t().home.buildWith(versionId, LOADERS[loader.kind]) : t().home.buildOn(versionId);
+
   function details(entry: Entry): string {
-    const parts = [entry.build ? t().home.buildOn(entry.versionId) : entry.kind ? t().kinds[entry.kind] : t().home.version];
+    const parts = [entry.build ? buildText(entry.build) : entry.kind ? t().kinds[entry.kind] : t().home.version];
     const played = lastPlayedText(app.settings.lastPlayed[entry.target]);
     parts.push(!entry.installed ? t().home.willDownload : (played ?? t().home.neverPlayed));
     return parts.join(", ");

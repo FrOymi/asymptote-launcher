@@ -77,6 +77,7 @@ fn main() {
             commands::bootstrap,
             commands::refresh_versions,
             commands::library,
+            commands::loader_choices,
             commands::save_settings,
             commands::play,
             commands::install,

@@ -1,7 +1,7 @@
 // Поддельная программа для браузера: позволяет менять дизайн без Rust и без скачивания игры.
 // Ведёт себя как настоящая (загрузка идёт, игра запускается, вход проходит), но ничего не сохраняет.
 
-import type { Bootstrap, Build, GameEvent, JobEvent, Manifest, Settings, Stage, VersionKind } from "./types";
+import type { Bootstrap, Build, GameEvent, JobEvent, LoaderChoice, Manifest, Settings, Stage, VersionKind } from "./types";
 
 type Handler = (payload: unknown) => void;
 const handlers: Record<string, Set<Handler>> = { job: new Set(), game: new Set() };
@@ -44,8 +44,8 @@ let settings: Settings = {
 };
 let installed = ["1.21.11", "1.12.2", "1.7.10"];
 let builds: Build[] = [
-  { id: "tehno", name: "Технологии и поезда", versionId: "1.12.2", maxMemoryMb: 6144, createdAt: now - 900_000 },
-  { id: "s-druzyami", name: "С друзьями", versionId: "1.21.11", maxMemoryMb: null, createdAt: now - 500_000 },
+  { id: "tehno", name: "Технологии и поезда", versionId: "1.12.2", loader: { kind: "forge", version: "14.23.5.2859" }, maxMemoryMb: 6144, createdAt: now - 900_000, installed: true },
+  { id: "s-druzyami", name: "С друзьями", versionId: "1.21.11", loader: null, maxMemoryMb: null, createdAt: now - 500_000, installed: true },
 ];
 let account: Bootstrap["account"] = null;
 let games: { gameId: number; target: string }[] = [];
@@ -56,9 +56,11 @@ const versionOf = (target: string) => (target.startsWith("v:") ? target.slice(2)
 
 async function download(target: string, repair: boolean) {
   const id = versionOf(target);
-  if (installed.includes(id) && !repair) return;
+  const build = builds.find((b) => `b:${b.id}` === target);
+  if ((build ? build.installed : installed.includes(id)) && !repair) return;
   cancelled.delete(target);
   const stages: [Stage, number, number][] = [["coreFiles", 64, 74e6], ["assets", 3860, 412e6], ["javaRuntime", 310, 128e6]];
+  if (build?.loader) stages.push(["modLoader", 6, 0]);
   emit("job", { target, event: "stage", stage: "resolvingVersion" });
   await sleep(300);
   for (const [stage, totalFiles, totalBytes] of stages) {
@@ -71,7 +73,8 @@ async function download(target: string, repair: boolean) {
       emit("job", { target, event: "download", doneFiles: Math.round(totalFiles * part), totalFiles, doneBytes: totalBytes * part, totalBytes });
     }
   }
-  if (!installed.includes(id)) installed = [...installed, id].sort();
+  if (build) build.installed = true;
+  else if (!installed.includes(id)) installed = [...installed, id].sort();
 }
 
 function exit(gameId: number, exitCode: number | null, killed: boolean) {
@@ -105,6 +108,20 @@ async function play(target: string) {
   return { gameId, disconnected: false };
 }
 
+/** Fabric появился в 1.14, Forge в 1.6, NeoForge в 1.20.1; Quilt для 1.14.4 «не отвечает», чтобы было видно и такое. */
+function loaderChoices(id: string): LoaderChoice[] {
+  const [major, minor = 0, patch = 0] = id.split(".").map(Number);
+  if (Number.isNaN(major)) return [];
+  const since = (m: number, p = 0) => major > 1 || minor > m || (minor === m && patch >= p);
+  const list = (kind: LoaderChoice["kind"], versions: string[], recommended = versions[0]): LoaderChoice => ({ kind, versions, recommended });
+  return [
+    ...(since(14) ? [list("fabric", ["0.19.2", "0.19.1", "0.18.4", "0.17.3"])] : []),
+    ...(since(14) ? [id === "1.14.4" ? { kind: "quilt" as const, versions: [], recommended: null } : list("quilt", ["0.30.0-beta.2", "0.29.1"], "0.29.1")] : []),
+    ...(since(6) ? [list("forge", [`47.4.32-${id}`, "47.4.10", "47.3.0"], "47.4.10")] : []),
+    ...(since(20, 1) ? [list("neoforge", Array.from({ length: 60 }, (_, i) => `21.1.${230 - i}`))] : []),
+  ];
+}
+
 let loginAborted = false;
 
 const commands: Record<string, (args: any) => unknown> = {
@@ -114,6 +131,10 @@ const commands: Record<string, (args: any) => unknown> = {
     totalMemoryMb: 16384, recommendedMemoryMb: 4096, os: "windows", systemLanguage: navigator.language.startsWith("ru") ? "ru" : "en", appVersion: "0.9.1",
   }),
   refresh_versions: () => makeManifest(),
+  loader_choices: async (a): Promise<LoaderChoice[]> => {
+    await sleep(500);
+    return loaderChoices(a.versionId);
+  },
   library: () => ({ installed, builds }),
   save_settings: (a) => void (settings = { ...a.settings, lastPlayed: settings.lastPlayed }),
   play: (a) => play(a.target),
@@ -122,7 +143,7 @@ const commands: Record<string, (args: any) => unknown> = {
   kill_game: (a) => exit(a.gameId, null, true),
   delete_version: (a) => void (installed = installed.filter((id) => id !== a.id)),
   create_build: (a) => {
-    const build = { id: `build-${Date.now()}`, name: a.name, versionId: a.versionId, maxMemoryMb: null, createdAt: Date.now() / 1000 };
+    const build = { id: `build-${Date.now()}`, name: a.name, versionId: a.versionId, loader: a.loader, maxMemoryMb: null, createdAt: Date.now() / 1000, installed: !a.loader && installed.includes(a.versionId) };
     builds = [...builds, build];
     return build;
   },

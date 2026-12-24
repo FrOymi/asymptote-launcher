@@ -79,7 +79,7 @@ pub async fn files_present(paths: &LauncherPaths, version: &ResolvedVersion) -> 
         .unwrap_or(false)
 }
 
-fn task_from(spec: &FileSpec, dest: std::path::PathBuf) -> DownloadTask {
+pub(crate) fn task_from(spec: &FileSpec, dest: std::path::PathBuf) -> DownloadTask {
     DownloadTask { url: spec.url.clone(), dest, sha1: spec.sha1.clone(), size: spec.size }
 }
 
