@@ -2,6 +2,10 @@
 
 Лаунчер Minecraft: Java Edition для Windows на русском и английском языках.
 
+**[Скачать для Windows](https://github.com/FrOymi/asymptote-launcher/releases/latest/download/Asymptote-setup.exe)**
+
+Windows может показать предупреждение, потому что у установщика пока нет цифровой подписи: «Подробнее» → «Выполнить в любом случае».
+
 ![Главный экран](images/home.png)
 
 - Версии игры от старых альф до свежих снапшотов. Java лаунчер подбирает и скачивает сам.
