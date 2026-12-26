@@ -15,7 +15,16 @@ fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     // Запуск с ключами (`/S` — установка без окна) понимает стандартный установщик.
     // Он же работает с программами экранного чтения: нарисованное окно они не прочитают.
-    let code = if !args.is_empty() || screen_reader() || window::run().is_err() { install::standard(args.into_iter()) } else { 0 };
+    // С ключом `--update` установщик запускает сам лаунчер: окно всё делает без нажатий и открывает лаунчер снова.
+    let update = args.first().is_some_and(|arg| arg == "--update");
+    if update {
+        texts::choose(args.get(1).and_then(|language| language.to_str()));
+    }
+    let code = if (!args.is_empty() && !update) || screen_reader() || window::run(update).is_err() {
+        install::standard(if update { ["/P", "/UPDATE", "/R"].map(Into::into).to_vec() } else { args }.into_iter())
+    } else {
+        0
+    };
     std::process::exit(code);
 }
 

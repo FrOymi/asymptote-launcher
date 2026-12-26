@@ -38,6 +38,9 @@ const SHORTEST: f32 = 2.4;
 /// Сколько после установки кнопка дышит светом (потом горит ровно, и окно больше не перерисовывается).
 const AFTERGLOW: f32 = 5.0;
 
+/// Обновление, начатое из лаунчера: сколько «Готово» видно до того, как он откроется сам.
+const GOODBYE: f32 = 1.0;
+
 const TIMER: usize = 1;
 /// Установка закончилась; wparam — 0 или номер ошибки + 1.
 const WM_DONE: u32 = WM_APP + 1;
@@ -67,6 +70,8 @@ struct App {
     old: Option<Installed>,
     dir: PathBuf,
     desktop: bool,
+    /// Обновление начато из лаунчера: ставим сразу и сами открываем его снова
+    auto: bool,
     webview: bool,
     hover: Option<Control>,
     pressed: Option<Control>,
@@ -95,7 +100,7 @@ fn with<T>(f: impl FnOnce(&mut App) -> T) -> Option<T> {
 }
 
 impl App {
-    fn new() -> Result<Self> {
+    fn new(update: bool) -> Result<Self> {
         let old = install::installed();
         let mut animate = windows::core::BOOL(1);
         unsafe {
@@ -106,6 +111,7 @@ impl App {
             state: State::Ready,
             dir: old.as_ref().map_or_else(install::default_dir, |old| old.dir.clone()),
             desktop: old.is_none() || install::desktop_shortcut_exists(),
+            auto: update && old.is_some(),
             old,
             webview: install::has_webview(),
             hover: None,
@@ -185,9 +191,12 @@ impl App {
         self.last = Instant::now();
         self.flow = (self.flow + dt * 0.55) % 1.0;
         let elapsed = self.started.elapsed().as_secs_f32();
+        if matches!(self.state, State::Failed(_)) {
+            return false;
+        }
         if self.state == State::Done {
             self.done_for += dt;
-            return self.animate && self.done_for < AFTERGLOW;
+            return self.auto || (self.animate && self.done_for < AFTERGLOW);
         }
         if self.finished && (elapsed > SHORTEST || !self.animate) {
             // Доводим свет до края кнопки и только потом говорим «Готово»
@@ -196,7 +205,7 @@ impl App {
                 self.progress = 1.0;
                 self.done_for = if self.animate { 0.0 } else { AFTERGLOW };
                 self.state = State::Done;
-                return self.animate;
+                return self.auto || self.animate;
             }
         } else {
             // Точного хода установщик не сообщает. Начинаем бодро, дальше всё медленнее, но не замираем: первый запуск
@@ -381,13 +390,13 @@ fn position(hwnd: HWND, lparam: LPARAM) -> (f32, f32) {
 }
 
 fn start(hwnd: HWND) {
-    let Some((dir, desktop)) = with(|app| {
+    let Some((dir, desktop, auto)) = with(|app| {
         app.state = State::Working;
         (app.progress, app.finished, app.done_for) = (0.0, false, 0.0);
         (app.started, app.last) = (Instant::now(), Instant::now());
         (app.hover, app.pressed) = (None, None);
         app.webview = install::has_webview();
-        (app.dir.clone(), app.desktop)
+        (app.dir.clone(), app.desktop, app.auto)
     }) else {
         return;
     };
@@ -399,6 +408,9 @@ fn start(hwnd: HWND) {
     redraw(hwnd);
     let window = hwnd.0 as isize;
     std::thread::spawn(move || {
+        if auto {
+            install::wait_for_exit(&dir);
+        }
         let code = match install::install(&dir, desktop) {
             Ok(()) => 0,
             Err(fault) => 1 + FAULTS.iter().position(|&f| f == fault).unwrap_or(FAULTS.len() - 1),
@@ -570,6 +582,11 @@ extern "system" fn wndproc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPA
                     let flash = FLASHWINFO { cbSize: size_of::<FLASHWINFO>() as u32, hwnd, dwFlags: FLASHW_TRAY | FLASHW_TIMERNOFG, uCount: 3, dwTimeout: 0 };
                     let _ = FlashWindowEx(&flash);
                 }
+                // Открываем лаунчер один раз: если не вышло, окно покажет ошибку и дальше ждёт человека
+                let leave = |app: &mut App| app.state == State::Done && app.done_for > GOODBYE && std::mem::take(&mut app.auto);
+                if with(leave).unwrap_or(false) {
+                    activate(hwnd, Control::Main);
+                }
                 redraw(hwnd);
                 return LRESULT(0);
             }
@@ -603,11 +620,11 @@ extern "system" fn wndproc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPA
     }
 }
 
-/// Открывает окно и работает до его закрытия. Ошибка — окно создать не удалось.
-pub fn run() -> Result<()> {
+/// Открывает окно и работает до его закрытия. `update` — обновление, начатое из лаунчера. Ошибка — окно создать не удалось.
+pub fn run(update: bool) -> Result<()> {
     unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).ok()?;
-        let app = App::new()?;
+        let app = App::new(update)?;
         APP.with(|cell| *cell.borrow_mut() = Some(app));
 
         let instance: HINSTANCE = GetModuleHandleW(None)?.into();
@@ -643,6 +660,9 @@ pub fn run() -> Result<()> {
 
         let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = SetForegroundWindow(hwnd);
+        if with(|app| app.auto).unwrap_or(false) {
+            start(hwnd);
+        }
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).as_bool() {
             let _ = TranslateMessage(&message);

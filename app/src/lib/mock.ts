@@ -40,7 +40,7 @@ let settings: Settings = {
   language: null,
   mode: "offline", nick: "Fr0ymi", lastTarget: "v:1.21.11", lastPlayed: { "v:1.21.11": now - 90_000, "b:tehno": now - 400_000 },
   filter: { release: true, snapshot: false, oldBeta: false, oldAlpha: false }, maxMemoryMb: null,
-  resolution: null, javaPath: null, jvmArgs: "", afterLaunch: "hide", animations: true, introAnimation: true, theme: null, dataDir: null,
+  resolution: null, javaPath: null, jvmArgs: "", afterLaunch: "hide", animations: true, introAnimation: true, theme: null, updateReminders: true, dataDir: null,
 };
 let installed = ["1.21.11", "1.12.2", "1.7.10"];
 let builds: Build[] = [
@@ -163,6 +163,17 @@ const commands: Record<string, (args: any) => unknown> = {
     return loaderChoices(a.versionId);
   },
   library: () => ({ installed, builds }),
+  // Новая версия «выходит» только по адресу с ?update: эта же имитация показывает лаунчер на сайте.
+  check_update: () => (new URLSearchParams(location.search).has("update") ? "0.13.0" : null),
+  install_update: async () => {
+    cancelled.delete("update");
+    for (let i = 1; i <= 40; i++) {
+      await sleep(100);
+      if (cancelled.has("update")) return fail("cancelled");
+      emit("job", { target: "update", event: "download", doneFiles: 0, totalFiles: 1, doneBytes: i * 172_000, totalBytes: 6_880_000 });
+    }
+    return fail("network"); // настоящий лаунчер в этот момент закрывается
+  },
   save_settings: (a) => void (settings = { ...a.settings, lastPlayed: settings.lastPlayed }),
   play: (a) => play(a.target),
   install: (a) => download(a.target, a.repair),

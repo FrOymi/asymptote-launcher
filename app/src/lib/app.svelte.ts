@@ -20,7 +20,7 @@ const WARMING_UP = 0.15;
 export type Screen = "home" | "content" | "add" | "settings";
 
 export interface Job {
-  kind: "play" | "install" | "repair" | "content";
+  kind: "play" | "install" | "repair" | "content" | "update";
   stage: Stage;
   doneBytes: number;
   totalBytes: number;
@@ -63,6 +63,7 @@ const STAGES: Record<Stage, [from: number, to: number]> = {
 const PACK_SHARE = 0.5;
 
 export const LAUNCHER_JOB = "launcher";
+export const UPDATE_JOB = "update";
 
 export class App {
   ready = $state(false);
@@ -92,6 +93,10 @@ export class App {
   loginGoesOnline = $state(false);
   /** Вход понадобился сам, без нажатия: сначала объясняем зачем и только потом открываем окно Microsoft. */
   loginExpired = $state(false);
+
+  /** Номер вышедшей версии лаунчера */
+  update = $state<string | null>(null);
+  updateOpen = $state(false);
 
   readonly content = new Content(this);
   readonly packs = new Packs(this);
@@ -157,6 +162,7 @@ export class App {
   private progress(job: Job): number {
     const [from, to] = STAGES[job.stage];
     const part = job.totalBytes > 0 ? Math.min(1, job.doneBytes / job.totalBytes) : job.files;
+    if (job.kind === "update") return part;
     const share = from + (to - from) * part;
     if (job.stage === "modpack") return share * PACK_SHARE;
     return job.pack ? PACK_SHARE + share * (1 - PACK_SHARE) : share;
@@ -177,6 +183,7 @@ export class App {
     this.ready = true;
     void this.refreshManifest();
     if (this.settings.mode === "online") void this.checkSession();
+    void this.checkUpdate();
   }
 
   /** Брошенные файлы принимает открытая версия; поверх окон и настроек непонятно, куда они попадут. */
@@ -219,6 +226,34 @@ export class App {
     const library = await api.library();
     this.installed = library.installed;
     this.builds = library.builds;
+  }
+
+  // ---- обновление лаунчера ----
+
+  /** Ищет новую версию в фоне. О сбоях молчим: в следующий раз проверим снова. */
+  private async checkUpdate() {
+    this.update = await api.checkUpdate().catch(() => null);
+    // Человек мог уже начать играть: тогда не мешаем, в настройках кнопка всё равно есть.
+    if (this.update && this.settings.updateReminders && !this.busy) this.updateOpen = true;
+  }
+
+  /** Идёт загрузка или игра. */
+  get busy() {
+    return Object.keys(this.jobs).length > 0 || Object.keys(this.running).length > 0;
+  }
+
+  async installUpdate() {
+    await this.saveNow();
+    // Когда всё удалось, лаунчер закрывается, и сюда выполнение уже не возвращается.
+    if (!(await this.runJob(UPDATE_JOB, "update", () => api.installUpdate()))) this.updateOpen = false;
+  }
+
+  /** `silent` — больше не предлагать при запуске. */
+  async declineUpdate(silent: boolean) {
+    this.updateOpen = false;
+    if (!silent) return;
+    this.settings.updateReminders = false;
+    await this.saveNow();
   }
 
   // ---- настройки ----

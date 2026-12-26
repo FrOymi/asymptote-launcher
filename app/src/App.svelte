@@ -15,6 +15,7 @@
   import SettingsNav from "./screens/SettingsNav.svelte";
   import Packs from "./screens/Packs.svelte";
   import Settings from "./screens/Settings.svelte";
+  import Update from "./screens/Update.svelte";
   import Library from "./ui/Library.svelte";
   import ModeSwitch from "./ui/ModeSwitch.svelte";
   import TitleBar from "./ui/TitleBar.svelte";
@@ -47,7 +48,7 @@
   });
 
   // Сцена показывает загрузку того, что выбрано (или починку лаунчера).
-  const job = $derived(app.screen === "settings" ? app.jobs.launcher : app.current && app.jobs[app.current.target]);
+  const job = $derived(app.jobs.update ?? (app.screen === "settings" ? app.jobs.launcher : app.current && app.jobs[app.current.target]));
   // Игра запущена, но окна ещё нет: линии сошлись, полёт к звезде продолжается.
   const starting = $derived(app.screen !== "settings" && !!app.current && app.current.target in app.starting);
   $effect(() => app.scene?.setProgress(starting ? 1 : job ? job.progress : null));
@@ -59,7 +60,7 @@
 </script>
 
 <svelte:window
-  onkeydown={(e) => e.key === "Escape" && !(e.target as Element).closest("option") /* закрывают выпадающий список */ && !app.loginOpen && app.screen !== "home" && (app.screen = "home")}
+  onkeydown={(e) => e.key === "Escape" && !(e.target as Element).closest("option") /* закрывают выпадающий список */ && !app.loginOpen && !app.updateOpen && app.screen !== "home" && (app.screen = "home")}
   oncontextmenu={(e) => !(e.target as Element).closest("input, .selectable") && e.preventDefault()}
 />
 
@@ -82,7 +83,7 @@
       {#if app.screen === "home"}<Home />{:else if app.screen === "content"}<Content />{:else if app.screen === "add"}{#if app.addTab === "packs"}<Packs />{:else}<AddVersion />{/if}{:else}<Settings />{/if}
     </main>
   </div>
-  {#if shown && app.loginOpen}<Login />{/if}
+  {#if shown && app.loginOpen}<Login />{:else if shown && app.updateOpen && app.update}<Update version={app.update} />{/if}
   {#if app.content.dropping && app.current}<div class="drop"><p>{t().content.drop(app.current.title)}</p></div>{/if}
   {#if app.toast}
     <div class={["toast", { error: app.toast.error }]} role="status" transition:fade={{ duration: isStill() ? 0 : 140 }}>

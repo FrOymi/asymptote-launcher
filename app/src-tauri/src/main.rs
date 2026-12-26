@@ -10,6 +10,7 @@ mod login_window;
 mod settings;
 mod state;
 mod uninstall;
+mod update;
 
 use asymptote_core::LauncherPaths;
 use tauri::{Manager, WebviewWindowBuilder};
@@ -36,6 +37,7 @@ fn main() {
     builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let home = match config::test_home() {
                 Some(home) => home,
@@ -57,6 +59,7 @@ fn main() {
                 }
             };
             let cache = folders::window_cache(&home);
+            update::clean(&home);
             app.manage(state::AppState::load(home)?);
 
             // Окно создаём сами, а не по настройкам Tauri: его кэш должен лежать в папке лаунчера.
@@ -102,6 +105,8 @@ fn main() {
             commands::create_pack,
             commands::open_pack,
             commands::repair_launcher,
+            commands::check_update,
+            commands::install_update,
             commands::open_folder,
             commands::pick_data_dir,
             commands::reset_data_dir,

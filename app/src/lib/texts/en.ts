@@ -143,6 +143,13 @@ const en: Texts = {
     gettingCode: "Getting a sign-in code.",
   },
 
+  update: {
+    title: (version: string) => `Version ${version} is out`,
+    note: "The launcher will restart by itself.",
+    install: "Update", later: "Not now", silent: "Don’t remind me again",
+    loading: (percent: number) => `Downloading the update: ${percent}%`,
+  },
+
   say: {
     signedIn: (name) => `You are signed in as ${name}.`,
     notRemembered: "The system could not save your sign-in: you will need to sign in again after a restart.",

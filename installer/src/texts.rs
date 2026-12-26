@@ -117,8 +117,16 @@ fn for_language(id: u16) -> &'static Texts {
     if id & 0x3ff == 0x19 { &RU } else { &EN }
 }
 
+static CHOSEN: OnceLock<&Texts> = OnceLock::new();
+
+/// Язык, выбранный в лаунчере. Его передаёт обновление; если он не выбран, решает Windows.
+pub fn choose(language: Option<&str>) {
+    if let Some(texts) = language.and_then(|language| match language { "ru" => Some(&RU), "en" => Some(&EN), _ => None }) {
+        let _ = CHOSEN.set(texts);
+    }
+}
+
 pub fn texts() -> &'static Texts {
-    static CHOSEN: OnceLock<&Texts> = OnceLock::new();
     CHOSEN.get_or_init(|| {
         // Только в отладочной сборке: посмотреть на окно на другом языке, например 0x409
         let asked = cfg!(debug_assertions).then(|| std::env::var("ASYMPTOTE_LANGUAGE").ok()).flatten();

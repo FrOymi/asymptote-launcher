@@ -9,7 +9,7 @@
   const s = $derived(app.settings);
   const save = () => app.save();
   const repair = $derived(app.jobs[LAUNCHER_JOB]);
-  const busy = $derived(Object.keys(app.jobs).length > 0 || Object.keys(app.running).length > 0);
+  const busy = $derived(app.busy);
 
   let customSize = $state(!!app.settings.resolution);
   let width = $state(app.settings.resolution?.width ?? 1280);
@@ -64,6 +64,13 @@
 
   <div id="launcher" class="part">
     <h1>{t().settings.launcher}</h1>
+
+    {#if app.update}
+      <div class="field">
+        <h2>{t().update.title(app.update)}</h2>
+        <div><button class="btn solid" disabled={busy} onclick={() => (app.updateOpen = true)}>{t().update.install}</button></div>
+      </div>
+    {/if}
 
     <div class="field">
       <h2>{t().settings.language}</h2>

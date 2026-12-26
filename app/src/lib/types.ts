@@ -116,6 +116,8 @@ export interface Settings {
   animations: boolean;
   introAnimation: boolean;
   theme: Theme | null;
+  /** Предлагать новую версию лаунчера при запуске */
+  updateReminders: boolean;
   dataDir: string | null;
 }
 

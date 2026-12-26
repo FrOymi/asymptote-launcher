@@ -22,6 +22,9 @@ export const api = {
   bootstrap: () => invoke<Bootstrap>("bootstrap"),
   refreshVersions: () => invoke<Manifest>("refresh_versions"),
   library: () => invoke<Library>("library"),
+  /** Номер новой версии лаунчера */
+  checkUpdate: () => invoke<string | null>("check_update"),
+  installUpdate: () => invoke<void>("install_update"),
   loaderChoices: (versionId: string) => invoke<LoaderChoice[]>("loader_choices", { versionId }),
   saveSettings: (settings: Settings) => invoke<void>("save_settings", { settings }),
 

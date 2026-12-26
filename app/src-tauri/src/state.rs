@@ -16,6 +16,8 @@ use crate::settings::{Mode, Settings};
 
 /// Ключ задачи «починить лаунчер» (остальные ключи — `v:<версия>` и `b:<сборка>`).
 pub const REPAIR_JOB: &str = "launcher";
+/// Ключ задачи «обновить лаунчер».
+pub const UPDATE_JOB: &str = "update";
 
 pub struct AppState {
     /// Меняется целиком, когда пользователь выбирает другую папку.
@@ -31,6 +33,8 @@ pub struct AppState {
     pub accounts: AccountStore,
     pub session: tokio::sync::Mutex<Option<MicrosoftSession>>,
     pub login: Mutex<Option<PendingLogin>>,
+    /// Найденная новая версия лаунчера.
+    pub update: Mutex<Option<tauri_plugin_updater::Update>>,
     pub total_memory_mb: u32,
 }
 
@@ -79,6 +83,7 @@ impl AppState {
             running: Mutex::default(),
             session: tokio::sync::Mutex::new(None),
             login: Mutex::default(),
+            update: Mutex::default(),
             total_memory_mb: (system.total_memory() / 1024 / 1024) as u32,
         })
     }

@@ -152,6 +152,13 @@ const ru = {
     gettingCode: "Получаем код для входа.",
   },
 
+  update: {
+    title: (version: string) => `Вышла версия ${version}`,
+    note: "Лаунчер перезапустится сам.",
+    install: "Обновить", later: "Не сейчас", silent: "Больше не напоминать",
+    loading: (percent: number) => `Скачиваем обновление: ${percent}%`,
+  },
+
   say: {
     signedIn: (name: string) => `Вы вошли как ${name}.`,
     notRemembered: "Система не дала сохранить вход: после перезапуска понадобится войти снова.",

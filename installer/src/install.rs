@@ -48,6 +48,15 @@ fn registry(root: HKEY, key: PCWSTR, name: PCWSTR) -> Option<String> {
     (result.is_ok() && !text.is_empty()).then_some(text)
 }
 
+/// При обновлении лаунчер закрывается сам, но не мгновенно: ждём, пока освободится его файл.
+pub fn wait_for_exit(dir: &Path) {
+    for _ in 0..10 {
+        if check_free(&dir.join(EXE)) != Err(Fault::Running) {
+            break;
+        }
+    }
+}
+
 /// Уже установленный лаунчер. Обновляем его на прежнем месте, иначе остались бы две копии.
 pub fn installed() -> Option<Installed> {
     let key = HSTRING::from(UNINSTALL);

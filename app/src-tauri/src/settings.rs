@@ -103,6 +103,9 @@ pub struct Settings {
     /// `None` — цвета по умолчанию (`src/design/themes.ts`).
     pub theme: Option<Theme>,
 
+    /// Предлагать новую версию лаунчера при запуске. Кнопка в настройках появляется в любом случае.
+    pub update_reminders: bool,
+
     /// `None` — папка по умолчанию.
     pub data_dir: Option<PathBuf>,
 }
@@ -124,6 +127,7 @@ impl Default for Settings {
             animations: true,
             intro_animation: true,
             theme: None,
+            update_reminders: true,
             data_dir: None,
         }
     }
@@ -223,7 +227,7 @@ mod tests {
         std::fs::write(&path, r#"{ "nick": "Steve", "liveBackground": false, "removedField": 1 }"#).unwrap();
         let settings: Settings = read_json(&path).unwrap().unwrap();
         assert_eq!(settings.nick, "Steve");
-        assert!(settings.intro_animation && !settings.animations);
+        assert!(settings.intro_animation && settings.update_reminders && !settings.animations);
         assert_eq!(settings.after_launch, AfterLaunch::Hide);
         std::fs::remove_file(path).unwrap();
     }

@@ -14,6 +14,7 @@ use asymptote_core::LauncherPaths;
 use crate::account;
 use crate::folders::{self, ACCOUNT, SETTINGS};
 use crate::settings::Settings;
+use crate::update;
 
 /// Код завершения, если программу запустили ради уборки. Не ноль — удалилось не всё.
 pub fn from_args(args: &[String], exe: Option<PathBuf>) -> Option<i32> {
@@ -45,7 +46,7 @@ fn remove(home: &Path, worlds: bool, to_trash: impl Fn(&Path) -> std::io::Result
             }
         }
     }
-    for dir in [paths.versions(), paths.libraries(), paths.assets(), paths.runtimes(), folders::window_cache(home)] {
+    for dir in [paths.versions(), paths.libraries(), paths.assets(), paths.runtimes(), folders::window_cache(home), home.join(update::DIR)] {
         clean &= report(&dir, delete_dir(&dir));
     }
     let _ = std::fs::remove_file(paths.version_list_cache());
@@ -61,7 +62,7 @@ fn remove(home: &Path, worlds: bool, to_trash: impl Fn(&Path) -> std::io::Result
 }
 
 /// Окно закрывается не мгновенно, и его кэш ещё пару секунд бывает занят.
-fn delete_dir(dir: &Path) -> std::io::Result<()> {
+pub fn delete_dir(dir: &Path) -> std::io::Result<()> {
     let mut result = Ok(());
     for attempt in 0..12 {
         if attempt > 0 {
@@ -103,6 +104,7 @@ mod tests {
         write(data.join("games/1.0/saves/Other/level.dat"));
         write(data.join("чужой файл.txt"));
         write(home.join("webview/cache"));
+        write(home.join(update::DIR).join("setup.exe"));
     }
 
     #[test]

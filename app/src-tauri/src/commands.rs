@@ -20,7 +20,8 @@ use crate::error::{AppError, AppResult};
 use crate::folders;
 use crate::login_window;
 use crate::settings::{recommended_memory, AfterLaunch, Language, Mode, Settings};
-use crate::state::{lock, AppState, PendingLogin, REPAIR_JOB};
+use crate::state::{lock, AppState, PendingLogin, REPAIR_JOB, UPDATE_JOB};
+use crate::update;
 
 // ---- что можно запустить ----
 
@@ -202,6 +203,38 @@ pub fn bootstrap(state: State<'_, AppState>) -> AppResult<Bootstrap> {
         system_language: Language::system(),
         app_version: env!("CARGO_PKG_VERSION"),
     })
+}
+
+/// Номер новой версии лаунчера, если она вышла.
+#[tauri::command]
+pub async fn check_update(app: AppHandle, state: State<'_, AppState>) -> AppResult<Option<String>> {
+    let found = update::check(&app).await?;
+    let version = found.as_ref().map(|update| update.version.clone());
+    *lock(&state.update) = found;
+    Ok(version)
+}
+
+/// Скачивает найденную версию, запускает её установку и закрывает лаунчер.
+#[tauri::command]
+pub async fn install_update(app: AppHandle, state: State<'_, AppState>) -> AppResult<()> {
+    let found = lock(&state.update).clone().ok_or_else(|| AppError::new("network", "no update was found"))?;
+    let job = Job::start(&state, UPDATE_JOB)?;
+    // Установщик закроет лаунчер, а с ним оборвались бы загрузки и связь с игрой.
+    let idle = || {
+        let free = lock(&state.jobs).len() == 1 && lock(&state.running).is_empty();
+        if free { Ok(()) } else { Err(AppError::busy("a download or a game is in progress")) }
+    };
+    idle()?;
+    let progress = job.progress(&app);
+    let show = |done_bytes, total_bytes| progress(ProgressEvent::Download { done_files: 0, total_files: 1, done_bytes, total_bytes });
+    let installer = tokio::select! {
+        installer = update::download(&found, show) => installer?,
+        () = job.cancel.cancelled() => return Err(CoreError::Cancelled.into()),
+    };
+    idle()?;
+    update::launch(state.home(), &installer, state.settings().language())?;
+    app.exit(0);
+    Ok(())
 }
 
 #[tauri::command]

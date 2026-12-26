@@ -19,6 +19,11 @@ pub fn dev_server() -> Option<String> {
     debug_variable("ASYMPTOTE_DEV_SERVER")
 }
 
+/// Проверочный сервер обновлений и открытый ключ к нему. В готовой программе всегда `None`.
+pub fn update_server() -> Option<(tauri::Url, String)> {
+    Some((debug_variable("ASYMPTOTE_UPDATE_SERVER")?.parse().ok()?, debug_variable("ASYMPTOTE_UPDATE_KEY")?))
+}
+
 /// Папка лаунчера для проверок вместо настоящей, чтобы не трогать свои миры. В готовой программе всегда `None`.
 pub fn test_home() -> Option<PathBuf> {
     debug_variable("ASYMPTOTE_HOME").map(PathBuf::from)
