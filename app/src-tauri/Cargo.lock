@@ -60,7 +60,7 @@ dependencies = [
 
 [[package]]
 name = "asymptote-core"
-version = "0.12.2"
+version = "0.12.3"
 dependencies = [
  "base64 0.22.1",
  "dirs 5.0.1",
@@ -87,7 +87,7 @@ dependencies = [
 
 [[package]]
 name = "asymptote-launcher"
-version = "0.12.2"
+version = "0.12.3"
 dependencies = [
  "asymptote-core",
  "keyring",
