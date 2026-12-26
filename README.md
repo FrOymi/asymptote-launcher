@@ -1,6 +1,6 @@
 # Asymptote Launcher
 
-Лаунчер Minecraft: Java Edition для Windows на русском и английском языках.
+Лаунчер Minecraft: Java Edition для Windows.
 
 **[Скачать для Windows](https://github.com/FrOymi/asymptote-launcher/releases/latest/download/Asymptote-setup.exe)**
 
@@ -17,7 +17,7 @@ Windows может показать предупреждение, потому �
 
 ![Готовые сборки](images/packs.png)
 
-Лаунчер ещё в разработке. Он проверен на Windows 10 и 11, на macOS не проверялся.
+Работает на Windows 10 и 11. Лаунчер ещё в разработке.
 
 Не является продуктом Mojang или Microsoft.
 
