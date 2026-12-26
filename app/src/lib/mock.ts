@@ -155,7 +155,7 @@ const commands: Record<string, (args: any) => unknown> = {
   bootstrap: async (): Promise<Bootstrap> => ({
     settings, library: { installed, builds }, manifest: makeManifest(), account, running: games,
     dataDir: settings.dataDir ?? "C:\\Users\\Froymi\\AppData\\Local\\AsymptoteLauncher", nonAsciiPath: false, microsoftReady: true,
-    totalMemoryMb: 16384, recommendedMemoryMb: 4096, os: "windows", systemLanguage: navigator.language.startsWith("ru") ? "ru" : "en", appVersion: "0.12.3",
+    totalMemoryMb: 16384, recommendedMemoryMb: 4096, os: "windows", systemLanguage: navigator.language.startsWith("ru") ? "ru" : "en", appVersion: "0.13.0",
   }),
   refresh_versions: () => makeManifest(),
   loader_choices: async (a): Promise<LoaderChoice[]> => {
@@ -164,7 +164,7 @@ const commands: Record<string, (args: any) => unknown> = {
   },
   library: () => ({ installed, builds }),
   // Новая версия «выходит» только по адресу с ?update: эта же имитация показывает лаунчер на сайте.
-  check_update: () => (new URLSearchParams(location.search).has("update") ? "0.13.0" : null),
+  check_update: () => (new URLSearchParams(location.search).has("update") ? "0.14.0" : null),
   install_update: async () => {
     cancelled.delete("update");
     for (let i = 1; i <= 40; i++) {
