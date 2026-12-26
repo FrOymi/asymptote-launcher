@@ -103,10 +103,12 @@ fn read_secret() -> keyring::Result<String> {
     String::from_utf8(bytes).map_err(|err| keyring::Error::BadEncoding(err.into_bytes()))
 }
 
+/// Проходит по всем частям: если одна не удалилась или пропала, остальные не должны остаться.
 pub fn clear_secret() {
     for index in 0..MAX_CHUNKS {
-        if !entry(index).is_ok_and(|entry| entry.delete_credential().is_ok()) {
-            break;
+        match entry(index).and_then(|entry| entry.delete_credential()) {
+            Ok(()) | Err(keyring::Error::NoEntry) => {}
+            Err(err) => tracing::warn!(index, %err, "cannot remove the saved token"),
         }
     }
 }

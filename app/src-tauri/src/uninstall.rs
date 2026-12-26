@@ -3,6 +3,7 @@
 //!
 //! Скачанное (версии, библиотеки, Java) удаляется всегда: лаунчер скачает его снова. Миры, моды и настройки остаются,
 //! если человек не попросил иного, и даже тогда миры с модами уходят в корзину, а не стираются.
+//! Вход в аккаунт стирается всегда: ключ к нему не должен пережить программу.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -22,10 +23,8 @@ pub fn from_args(args: &[String], exe: Option<PathBuf>) -> Option<i32> {
     // Только для установленной программы: иначе ключ стёр бы файлы рядом с чужим exe.
     let Some(home) = folders::installed_dir(exe) else { return Some(2) };
     let worlds = args.iter().any(|arg| arg == "--with-worlds");
+    account::clear_secret();
     let clean = remove(&home, worlds, |dir| trash::delete(dir).map_err(std::io::Error::other));
-    if clean && worlds {
-        account::clear_secret();
-    }
     Some(if clean { 0 } else { 1 })
 }
 
@@ -34,6 +33,9 @@ fn remove(home: &Path, worlds: bool, to_trash: impl Fn(&Path) -> std::io::Result
     let data = settings.data_dir.unwrap_or_else(|| home.to_path_buf());
     let paths = LauncherPaths::new(&data);
 
+    for name in [ACCOUNT, "account.broken"] {
+        let _ = std::fs::remove_file(home.join(name));
+    }
     // Сначала миры: если корзина их не примет, настройки с адресом папки должны уцелеть.
     let mut clean = true;
     if worlds {
@@ -48,7 +50,7 @@ fn remove(home: &Path, worlds: bool, to_trash: impl Fn(&Path) -> std::io::Result
     }
     let _ = std::fs::remove_file(paths.version_list_cache());
     if worlds && clean {
-        for name in [SETTINGS, ACCOUNT, "settings.broken", "account.broken"] {
+        for name in [SETTINGS, "settings.broken"] {
             let _ = std::fs::remove_file(home.join(name));
         }
     }
@@ -109,6 +111,7 @@ mod tests {
         let home = dir.path();
         fill(home, home);
         fs::write(home.join(SETTINGS), r#"{ "nick": "Steve" }"#).unwrap();
+        write(home.join(ACCOUNT));
         assert!(remove(home, false, |_| panic!("worlds must not be touched")));
         let mut left: Vec<_> = fs::read_dir(home).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         left.sort();
@@ -137,9 +140,11 @@ mod tests {
         let home = dir.path();
         fill(home, home);
         fs::write(home.join(SETTINGS), "{}").unwrap();
+        write(home.join(ACCOUNT));
         assert!(!remove(home, true, |_| Err(std::io::Error::other("no trash here"))));
         assert!(home.join("instances/default/saves/World/level.dat").is_file());
         assert!(home.join(SETTINGS).is_file());
+        assert!(!home.join(ACCOUNT).exists(), "the sign-in goes even if something else stays");
     }
 
     #[cfg(windows)]
