@@ -12,10 +12,6 @@ function linearRgb(hex: string): [number, number, number] {
   return [toLinear(((n >> 16) & 255) / 255), toLinear(((n >> 8) & 255) / 255), toLinear((n & 255) / 255)];
 }
 
-export function isHex(value: string): boolean {
-  return /^#[0-9a-f]{6}$/i.test(value);
-}
-
 export function toLab(hex: string): Lab {
   const [r, g, b] = linearRgb(hex);
   const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);

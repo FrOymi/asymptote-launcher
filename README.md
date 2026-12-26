@@ -26,12 +26,15 @@ Windows может показать предупреждение, потому �
 [Apache 2.0](LICENSE). Код можно использовать и менять, в том числе в своих программах. Файл [NOTICE](NOTICE) с именем автора
 исходного кода нужно сохранить, а изменённые файлы отметить.
 
+Шрифты Golos Text и Sofia Sans распространяются по лицензии [SIL Open Font License](FONTS-LICENSE.txt).
+
 ## Устройство проекта
 
 ```
 asymptote-core/   ядро на Rust: установка и запуск игры, сборки, вход (от интерфейса не зависит)
 app/              приложение: src/ — интерфейс (Svelte + TypeScript), src-tauri/ — команды на Rust
 installer/        окно установщика для Windows (Rust, без Tauri)
+images/           снимки для этой страницы
 ```
 
 ## Запуск
@@ -48,7 +51,7 @@ npm run setup          # собрать установщик для Windows: src
 Только дизайн, без Rust: `npm run dev` и адрес http://localhost:1420 в браузере. Вместо программы там работает
 имитация (`src/lib/mock.ts`): загрузки идут, игра «запускается», вход проходит.
 
-Проверки: `npm test` и `npm run check` в `app`, `cargo test` в `app/src-tauri` и `asymptote-core`.
+Проверки: `npm test` и `npm run check` в `app`, `cargo test` в `app/src-tauri`, `asymptote-core` и `installer`.
 
 Проверить приложение целиком без интернета и без скачивания игры можно с поддельным Mojang: инструкция в начале
 `asymptote-core/examples/dev_server.rs`. Там же описано, как увести файлы лаунчера в отдельную папку (`ASYMPTOTE_HOME`).
