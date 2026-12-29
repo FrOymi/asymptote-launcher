@@ -45,6 +45,13 @@ async fn site(complete: bool, make: impl Fn(&dyn Fn(&str) -> String) -> (Value, 
         ("/file/a.jar", b"mod a".to_vec()),
         ("/search", json!({ "total_hits": 2, "hits": [{ "project_id": "x", "title": "Pack Plus" }, { "project_id": "pack", "title": "Pack" }] }).to_string().into_bytes()),
     ].map(|(path, body)| (path.to_string(), body)).into();
+    // Что Modrinth знает о файлах сборки: у `aaaaaaaa` сумма верная, у `bbbbbbbb` не та, что у самого файла, `cccccccc` он не знает.
+    let known = |name: &str, body: &str| json!({ "id": name, "project_id": "m", "files": [{ "url": pending.url(&format!("/data/m/versions/{name}/{name}.jar")),
+        "filename": "x.jar", "size": body.len(), "hashes": { "sha1": sha1_hex(body.as_bytes()) } }] });
+    routes.insert("/versions".into(), json!([known("aaaaaaaa", "mod a"), known("bbbbbbbb", "mod b")]).to_string().into_bytes());
+    for name in ["aaaaaaaa", "bbbbbbbb", "cccccccc"] {
+        routes.insert(format!("/data/m/versions/{name}/{name}.jar"), b"mod a".to_vec());
+    }
     if complete {
         routes.insert("/file/late.jar".into(), b"late".to_vec());
     }
@@ -101,6 +108,23 @@ async fn pack_is_found_and_installed() {
     std::fs::write(dir.join("options.txt"), "mine").unwrap();
     site.install().await.unwrap();
     assert_eq!(std::fs::read_to_string(dir.join("options.txt")).unwrap(), "mine");
+}
+
+#[tokio::test]
+async fn wrong_hash_in_the_pack_is_corrected_by_the_site() {
+    let link = |url: &dyn Fn(&str) -> String, name: &str| url("").replace("/file/", &format!("/data/m/versions/{name}/{name}.jar"));
+    // В сборке сумма другого файла той же длины, как у копии с CurseForge.
+    let site_a = site(true, |url| (json!([file("mods/a.jar", link(url, "aaaaaaaa"), "mod A", "required")]), vec![])).await;
+    let build = site_a.install().await.unwrap();
+    let saved = site_a.root.path().join("instances").join(&build.id).join("mods/a.jar");
+    assert_eq!(std::fs::read_to_string(saved).unwrap(), "mod a");
+
+    // Файл не совпал и с суммой сайта или сайт его не знает: проверка по-прежнему не пускает.
+    for name in ["bbbbbbbb", "cccccccc"] {
+        let site = site(true, |url| (json!([file("mods/b.jar", link(url, name), "mod B", "required")]), vec![])).await;
+        assert!(matches!(site.install().await, Err(CoreError::DownloadFailed { .. })), "{name}");
+        assert!(site.core.instances().unwrap()[0].is_pending());
+    }
 }
 
 #[tokio::test]

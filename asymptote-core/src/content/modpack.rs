@@ -26,6 +26,9 @@ const ARCHIVE: &str = "asymptote-pack.mrpack";
 /// Откуда сборкам разрешено брать файлы: этот список задаёт сам формат.
 const HOSTS: [&str; 4] = ["cdn.modrinth.com", "github.com", "raw.githubusercontent.com", "gitlab.com"];
 
+/// Сколько версий спрашиваем за раз: список идёт в адресе запроса, а его длина ограничена.
+const IDS_AT_ONCE: usize = 100;
+
 /// Откуда взята сборка.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -168,7 +171,8 @@ impl Modrinth {
         };
 
         progress(ProgressEvent::Stage { stage: InstallStage::Modpack });
-        let tasks = index.files.into_iter().filter(|file| !file.server_only()).map(|file| self.task(&dir, file)).collect::<Result<_>>()?;
+        let mut tasks = index.files.into_iter().filter(|file| !file.server_only()).map(|file| self.task(&dir, file)).collect::<Result<Vec<_>>>()?;
+        or_cancelled(cancel, self.correct_hashes(client, &mut tasks)).await?;
         downloader.download_all(tasks, progress, cancel).await?;
         blocking({
             let (archive, dir, cancel) = (archive.clone(), dir.clone(), cancel.clone());
@@ -190,10 +194,44 @@ impl Modrinth {
         Ok(DownloadTask { url, dest, sha1: Some(file.hashes.sha1), size: Some(file.file_size) })
     }
 
+    /// Авторы собирают сборки из файлов с CurseForge, а ссылки дают на Modrinth. Это те же моды, но собранные на несколько секунд
+    /// раньше или позже, и контрольная сумма в сборке не подходит к файлу по ссылке. Поэтому для файлов с Modrinth верим
+    /// сумме, которую называет он сам. Если он не ответил или файла не знает, остаётся сумма из сборки.
+    async fn correct_hashes(&self, client: &Client, tasks: &mut [DownloadTask]) {
+        let ids: Vec<String> = tasks.iter().filter_map(|task| version_in(&task.url)).collect();
+        let mut official = HashMap::new();
+        for ids in ids.chunks(IDS_AT_ONCE) {
+            let query = [("ids", serde_json::json!(ids).to_string()), ("include_changelog", "false".to_string())];
+            let versions = async { self.get::<Vec<Version>>(client, self.url("/versions", &query)?).await };
+            match versions.await {
+                Ok(versions) => official.extend(versions.into_iter().flat_map(|version| version.files).map(|file| (file.url.clone(), file))),
+                Err(err) => tracing::warn!(%err, "cannot compare the modpack files with the site"),
+            }
+        }
+        for task in tasks {
+            let Some(file) = official.get(&task.url) else { continue };
+            if task.sha1.as_ref().is_some_and(|sha1| !sha1.eq_ignore_ascii_case(&file.hashes.sha1)) {
+                tracing::warn!(url = %task.url, "the modpack has a wrong hash, using the one from the site");
+            }
+            (task.sha1, task.size) = (Some(file.hashes.sha1.clone()), Some(file.size));
+        }
+    }
+
     fn is_allowed(&self, url: &str) -> bool {
         let Ok(url) = Url::parse(url) else { return false };
         let own = Url::parse(&self.api).is_ok_and(|api| api.origin() == url.origin()); // зеркало или тестовый сервер
         own || (url.scheme() == "https" && url.host_str().is_some_and(|host| HOSTS.contains(&host)))
+    }
+}
+
+/// Id версии из ссылки вида `https://cdn.modrinth.com/data/<проект>/versions/<версия>/<файл>`.
+/// В старых ссылках вместо id стоит номер версии: из-за одного такого сайт отклонил бы весь запрос.
+fn version_in(url: &str) -> Option<String> {
+    let url = Url::parse(url).ok()?;
+    let parts: Vec<&str> = url.path_segments()?.collect();
+    match parts[..] {
+        ["data", _, "versions", id, _] if id.len() == 8 && id.chars().all(|c| c.is_ascii_alphanumeric()) => Some(id.to_string()),
+        _ => None,
     }
 }
 
