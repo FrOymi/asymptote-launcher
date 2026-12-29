@@ -282,6 +282,111 @@ async fn needs_are_read_from_the_file_when_the_site_is_silent() {
     assert_eq!(core.shader_mod(&place).await.unwrap(), None);
 }
 
+/// Мод Fabric с версией и условиями на другие моды.
+fn strict_mod(id: &str, version: &str, depends: Value, breaks: Value) -> Vec<u8> {
+    zip(&[("fabric.mod.json", &json!({ "id": id, "name": id, "version": version, "depends": depends, "breaks": breaks }).to_string())])
+}
+
+#[test]
+fn list_shows_mods_that_cannot_work_together() {
+    let root = tempfile::tempdir().unwrap();
+    let place = place(root.path(), Some(LoaderKind::Fabric));
+    let mods = place.dir(ContentKind::Mods);
+    let conflicts = || -> Vec<(String, Vec<String>)> {
+        list(&place, ContentKind::Mods).unwrap().into_iter().filter(|i| !i.conflicts.is_empty()).map(|i| (i.file, i.conflicts)).collect()
+    };
+    let with = |file: &str, others: &[&str]| (file.to_string(), others.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    save(&mods, "sodium.jar", &strict_mod("sodium", "0.8.13+mc1.21.1", json!({}), json!({ "old": "<2" })));
+    save(&mods, "iris.jar", &strict_mod("iris", "1.8", json!({ "sodium": ["0.8.x"] }), json!({ "embeddium": "*" })));
+    save(&mods, "old.jar", &strict_mod("old", "2.0", json!({}), json!({})));
+    assert_eq!(conflicts(), []);
+
+    save(&mods, "embeddium.jar", &strict_mod("embeddium", "1", json!({}), json!({})));
+    assert_eq!(conflicts(), [with("embeddium.jar", &["iris"]), with("iris.jar", &["embeddium"])]);
+    // Выключенный мод никому не мешает, но видно, почему он выключен.
+    set_enabled(&place, "embeddium.jar", false).unwrap();
+    assert_eq!(conflicts(), [with("embeddium.jar.disabled", &["iris"])]);
+    std::fs::remove_file(mods.join("embeddium.jar.disabled")).unwrap();
+
+    save(&mods, "reese.jar", &strict_mod("reese", "2", json!({ "sodium": "=0.8.15" }), json!({})));
+    save(&mods, "old.jar", &strict_mod("old", "1.9.1", json!({}), json!({})));
+    assert_eq!(conflicts(), [with("old.jar", &["sodium"]), with("reese.jar", &["sodium"]), with("sodium.jar", &["old", "reese"])]);
+    for file in ["old.jar", "reese.jar"] {
+        std::fs::remove_file(mods.join(file)).unwrap();
+    }
+    save(&mods, "sodium-2.jar", &strict_mod("sodium", "0.8.15", json!({}), json!({})));
+    assert_eq!(conflicts(), [with("sodium-2.jar", &["sodium"]), with("sodium.jar", &["sodium"])]);
+}
+
+/// Нажали все кнопки «Скачать» сразу. `iris` просит Sodium 1, `reese` — только Sodium 2, `picky` — только Sodium 1, `rival` не терпит `iris`.
+#[tokio::test]
+async fn many_mods_at_once_leave_a_working_game() {
+    let pending = common::reserve_server().await;
+    let root = tempfile::tempdir().unwrap();
+    let mut routes = std::collections::HashMap::new();
+    let mut known = serde_json::Map::new();
+    let need = |version: &str| json!([{ "project_id": "sodium", "version_id": version, "dependency_type": "required" }]);
+    for (project, version, body, deps) in [
+        ("sodium", "sodium1", strict_mod("sodium", "1.0", json!({}), json!({})), json!([])),
+        ("sodium", "sodium2", strict_mod("sodium", "2.0", json!({}), json!({})), json!([])),
+        ("iris", "iris", strict_mod("iris", "1", json!({ "sodium": ">=1" }), json!({})), need("sodium1")),
+        ("reese", "reese", strict_mod("reese", "1", json!({ "sodium": "=2.0" }), json!({})), need("sodium2")),
+        ("picky", "picky", strict_mod("picky", "1", json!({ "sodium": "=1.0" }), json!({})), need("sodium1")),
+        ("rival", "rival", strict_mod("rival", "1", json!({}), json!({ "iris": "*" })), json!([])),
+    ] {
+        let sha1 = sha1_hex(&body);
+        let about = json!({
+            "id": version, "project_id": project, "version_type": "release", "date_published": version, "loaders": ["fabric"], "game_versions": ["1.21.1"],
+            "dependencies": deps,
+            "files": [{ "url": pending.url(&format!("/file/{version}")), "filename": format!("{version}.jar"), "size": body.len(), "hashes": { "sha1": sha1 } }],
+        });
+        routes.insert(format!("/project/{project}/version"), json!([about]).to_string().into_bytes());
+        routes.insert(format!("/version/{version}"), about.to_string().into_bytes());
+        routes.insert(format!("/version_file/{sha1}"), about.to_string().into_bytes());
+        routes.insert(format!("/file/{version}"), body);
+        known.insert(sha1, about);
+    }
+    known.retain(|_, about| ["iris", "sodium1"].contains(&about["id"].as_str().unwrap()));
+    let mut later = routes.clone();
+    later.insert("/version_files".into(), Value::Object(known).to_string().into_bytes());
+    routes.insert("/version_files".into(), b"{}".to_vec());
+    // Поддельный сайт всегда отвечает одно и то же, поэтому их два: до того как поставили Iris и после.
+    let (before, after) = (pending.serve(routes), common::start_server(later).await);
+    let core = |server: &common::TestServer| Core::new(LauncherPaths::new(root.path())).unwrap().with_modrinth_url(server.url(""));
+    let (before, after) = (std::sync::Arc::new(core(&before)), std::sync::Arc::new(core(&after)));
+    let place = place(root.path(), Some(LoaderKind::Fabric));
+    let thrown = Mutex::new(Vec::new());
+    let to_trash = |path: &Path| {
+        thrown.lock().unwrap().push(path.file_name().unwrap().to_string_lossy().into_owned());
+        std::fs::remove_file(path)
+    };
+    let install = |core: &std::sync::Arc<Core>, id: &'static str| {
+        let (core, place, to_trash) = (core.clone(), &place, &to_trash);
+        async move { core.install_content(place, ContentKind::Mods, id, to_trash, noop_progress(), CancellationToken::new()).await.unwrap() }
+    };
+    let files = || -> Vec<String> { list(&place, ContentKind::Mods).unwrap().into_iter().map(|i| i.file).collect() };
+
+    let (iris, rival) = tokio::join!(install(&before, "iris"), install(&before, "rival"));
+    assert!(!iris.disabled);
+    assert_eq!((rival.disabled, rival.conflicts), (true, vec!["iris".to_string()]));
+    assert_eq!(files(), ["iris.jar", "rival.jar.disabled", "sodium1.jar"]);
+
+    // Sodium приехал вместе с Iris, пока до его кнопки дошла очередь: второй не нужен.
+    assert!(install(&after, "sodium").await.names.is_empty());
+    assert_eq!(files(), ["iris.jar", "rival.jar.disabled", "sodium1.jar"]);
+
+    // Новая версия Sodium устраивает всех, поэтому прежняя уходит в корзину.
+    let reese = install(&after, "reese").await;
+    assert!(!reese.disabled && reese.conflicts.is_empty());
+    assert_eq!((files(), thrown.lock().unwrap().clone()), (["iris.jar", "reese.jar", "rival.jar.disabled", "sodium2.jar"].map(String::from).to_vec(), vec!["sodium1.jar".to_string()]));
+
+    // А ради этого мода пришлось бы сломать прежний: выключаем новый.
+    let picky = install(&after, "picky").await;
+    assert_eq!((picky.disabled, picky.conflicts), (true, vec!["sodium".to_string()]));
+    assert_eq!(files(), ["iris.jar", "picky.jar.disabled", "reese.jar", "rival.jar.disabled", "sodium2.jar"]);
+    assert_eq!(thrown.lock().unwrap().len(), 1);
+}
+
 #[tokio::test]
 async fn search_puts_the_exact_name_first_and_explains_what_does_not_fit() {
     let hit = |id: &str, title: &str| json!({ "project_id": id, "slug": id, "title": title });

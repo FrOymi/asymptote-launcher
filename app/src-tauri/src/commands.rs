@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use asymptote_core::content::{self, modpack};
 use asymptote_core::{
@@ -285,14 +285,13 @@ pub async fn play(app: AppHandle, state: State<'_, AppState>, target: String) ->
     if lock(&state.running).values().any(|running| *running == target) {
         return Err(AppError::busy("already running"));
     }
+    content_ready(&state, &target, &job.cancel).await?;
     what.complete(&state, &job, &app).await?;
     let (version_id, build_memory) = what.version(&state)?;
     let core = state.core();
     let (account, disconnected) = state.account().await?;
     let version = core.ensure_installed(&version_id, job.progress(&app), job.cancel.clone()).await?;
-    if job.cancel.is_cancelled() {
-        return Err(CoreError::Cancelled.into());
-    }
+    content_ready(&state, &target, &job.cancel).await?; // пока ставилась игра, могли выбрать ещё моды
 
     let settings = state.settings();
     let launch = settings.launch_settings(build_memory, state.total_memory_mb);
@@ -375,6 +374,20 @@ fn version_is_running(state: &AppState, version_id: &str) -> AppResult<bool> {
     let core = state.core();
     let wanted = core.game_version(version_id);
     Ok(state.games.running().iter().any(|game| core.game_version(&game.version) == wanted))
+}
+
+/// Ждёт, пока докачаются моды этой сборки: с модом, которому ещё не скачали нужное, игра не запустится.
+async fn content_ready(state: &AppState, target: &str, cancel: &CancellationToken) -> AppResult<()> {
+    let content = format!("{target}/");
+    loop {
+        if cancel.is_cancelled() {
+            return Err(CoreError::Cancelled.into());
+        }
+        if !lock(&state.jobs).keys().any(|key| key.starts_with(&content)) {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 }
 
 fn target_is_busy(state: &AppState, target: &str) -> bool {
@@ -709,4 +722,29 @@ pub async fn logout(state: State<'_, AppState>) -> AppResult<()> {
     state.accounts.clear().await;
     state.update_settings(|s| s.mode = Mode::Offline)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn game_waits_for_its_own_mods() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::load(dir.path().to_path_buf()).unwrap();
+        let ready = |cancel: CancellationToken| {
+            let state = &state;
+            async move { tokio::time::timeout(Duration::from_millis(250), content_ready(state, "b:one", &cancel)).await }
+        };
+        let _other = Job::start(&state, "b:one-2/mod").unwrap();
+        assert!(ready(CancellationToken::new()).await.unwrap().is_ok(), "mods of another build do not matter");
+
+        let own = Job::start(&state, "b:one/mod").unwrap();
+        assert!(ready(CancellationToken::new()).await.is_err(), "still waiting");
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        assert!(ready(cancel).await.unwrap().is_err());
+        drop(own);
+        assert!(ready(CancellationToken::new()).await.unwrap().is_ok());
+    }
 }

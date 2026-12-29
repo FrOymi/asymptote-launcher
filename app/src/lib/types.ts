@@ -69,6 +69,8 @@ export interface ContentItem {
   wrongLoader: LoaderKind | null;
   /** Id модов, без которых игра не запустится */
   missing: string[];
+  /** Включённые моды, вместе с которыми игра не запустится */
+  conflicts: string[];
 }
 export interface FoundProject {
   id: string;
@@ -84,6 +86,8 @@ export interface FoundProject {
 export interface InstalledContent {
   names: string[];
   missing: string[];
+  /** Стоящие моды, с которыми новый не уживается */
+  conflicts: string[];
   /** Мод выключен: с ним игра не запустилась бы */
   disabled: boolean;
 }

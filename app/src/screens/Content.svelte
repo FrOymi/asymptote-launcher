@@ -105,6 +105,10 @@
           {/if}
           <p class="line" title={item.file}><span class="name">{item.name}</span> <span class="muted small">{item.version ?? ""}</span></p>
           {#if item.wrongLoader}<span class="danger small">{t().content.wrongLoader(LOADERS[item.wrongLoader])}</span>{/if}
+          {#if item.conflicts.length}
+            {const text = $derived(t().content.clashes(item.conflicts.join(", ")))}
+            <span class={["small lack", item.enabled ? "danger" : "muted"]} title={text}>{text}</span>
+          {/if}
           {#if item.missing.length}
             <span class={["small lack", item.enabled ? "danger" : "muted"]} title={item.missing.join(", ")}>{t().content.lacks(item.missing.join(", "))}</span>
             <button class="link" disabled={running || content.progress(item.file) !== null} onclick={() => content.installNeeded(item)}>{t().content.fetch}</button>

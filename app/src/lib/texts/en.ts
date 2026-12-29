@@ -83,6 +83,7 @@ const en: Texts = {
     noShaderMod: (where) => `Modrinth has no shader support mod for ${where}.`,
     elsewhere: (where) => `Available for ${where}`,
     lacks: (mods) => `Missing: ${mods}`, fetch: "Get them",
+    clashes: (mods) => `Does not work with ${mods}`,
     drop: (name) => `Drop to add to “${name}”`,
   },
 
@@ -165,6 +166,7 @@ const en: Texts = {
     alsoInstalled: (what, others) => `Installed along with ${what}: ${others}.`,
     missing: (what, others) => `${what} also needs: ${others}. Modrinth has no suitable version.`,
     turnedOff: (what, others) => `${what} is off for now: it needs mods that are not on Modrinth (${others}).`,
+    clashes: (what, others) => `${what} is off: it does not work with ${others}.`,
     folderChanged: "Folder changed",
     javaChosen: (major) => `Java ${major} selected`,
   },

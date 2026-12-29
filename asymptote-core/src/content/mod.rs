@@ -7,6 +7,7 @@ mod describe;
 pub mod modpack;
 pub mod modrinth;
 mod needs;
+mod ranges;
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -100,6 +101,8 @@ pub struct ContentItem {
     pub wrong_loader: Option<LoaderKind>,
     /// Id модов, которых не хватает: без них игра не запустится.
     pub missing: Vec<String>,
+    /// Названия включённых модов, вместе с которыми игра не запустится.
+    pub conflicts: Vec<String>,
 }
 
 /// Что лежит в папке, по алфавиту. Папки у ресурспаков и шейдеров тоже считаются.
@@ -111,9 +114,14 @@ pub fn list(place: &ContentPlace, kind: ContentKind) -> Result<Vec<ContentItem>>
     } else {
         Default::default()
     };
+    let enabled = needs::Enabled::read(place, if kind == ContentKind::Mods { &paths } else { &[] });
     let mut items: Vec<ContentItem> = paths
         .iter()
-        .map(|path| ContentItem { missing: needs::missing(place, path, &present), ..item(place, kind, path) })
+        .map(|path| ContentItem {
+            missing: needs::missing(place, path, &present),
+            conflicts: titles(place, &enabled.against(path)),
+            ..item(place, kind, path)
+        })
         .collect();
     if needs::runs_fabric(&present) {
         items.iter_mut().filter(|item| item.wrong_loader == Some(LoaderKind::Fabric)).for_each(|item| item.wrong_loader = None);
@@ -161,8 +169,13 @@ fn item(place: &ContentPlace, kind: ContentKind, path: &Path) -> ContentItem {
         enabled,
         wrong_loader: about.map(|about| about.loader).filter(|_| !suits),
         missing: Vec::new(),
+        conflicts: Vec::new(),
         file,
     }
+}
+
+fn titles(place: &ContentPlace, mods: &[PathBuf]) -> Vec<String> {
+    mods.iter().map(|path| item(place, ContentKind::Mods, path).name).collect()
 }
 
 /// Копирует файл в нужную папку, вид определяет по содержимому. Прежний файл с тем же именем уходит в корзину.

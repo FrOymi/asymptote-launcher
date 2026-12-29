@@ -90,12 +90,13 @@ export class Content {
     if (target === this.target) await this.reload();
   }
 
-  private report(title: string, { names, missing, disabled }: InstalledContent) {
+  private report(title: string, { names, missing, conflicts, disabled }: InstalledContent) {
     const texts = [];
     const lost = missing.join(", ");
     if (names.length > 1) texts.push(t().say.alsoInstalled(title, names.slice(1).join(", ")));
-    if (missing.length) texts.push(disabled ? t().say.turnedOff(title, lost) : t().say.missing(title, lost));
-    if (texts.length) this.app.say(texts.join(" "), missing.length > 0);
+    if (disabled && conflicts.length) texts.push(t().say.clashes(title, conflicts.join(", ")));
+    else if (missing.length) texts.push(disabled ? t().say.turnedOff(title, lost) : t().say.missing(title, lost));
+    if (texts.length) this.app.say(texts.join(" "), disabled || missing.length > 0);
   }
 
   cancel(id: string) {

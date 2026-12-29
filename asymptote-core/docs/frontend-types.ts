@@ -155,6 +155,7 @@ export interface ContentItem {
   enabled: boolean;
   wrongLoader: LoaderKind | null; // мод для другого загрузчика
   missing: string[];             // id модов, без которых игра не запустится
+  conflicts: string[];           // названия включённых модов, вместе с которыми игра не запустится
 }
 
 export interface FoundProject {
@@ -176,6 +177,7 @@ export interface SearchPage {
 export interface InstalledContent {
   names: string[];               // первое — выбранное, остальное понадобилось ему
   missing: string[];             // нужное, чего на сайте нет
+  conflicts: string[];           // стоящие моды, с которыми новый не уживается
   disabled: boolean;             // из-за этого мод выключен
 }
 

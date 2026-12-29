@@ -109,8 +109,9 @@ fn content_json() {
     let item = ContentItem {
         file: "a.jar".into(), name: "A".into(), version: None, size: 1, enabled: true, wrong_loader: Some(LoaderKind::Forge),
         missing: vec!["b".into()],
+        conflicts: vec!["C".into()],
     };
-    assert_eq!(to_json(&item), json!({ "file": "a.jar", "name": "A", "version": null, "size": 1, "enabled": true, "wrongLoader": "forge", "missing": ["b"] }));
+    assert_eq!(to_json(&item), json!({ "file": "a.jar", "name": "A", "version": null, "size": 1, "enabled": true, "wrongLoader": "forge", "missing": ["b"], "conflicts": ["C"] }));
     let found = FoundProject { id: "x".into(), title: "T".into(), description: "D".into(), author: "me".into(), icon: None, downloads: 5,
         elsewhere: Some(Elsewhere { game_version: "1.21.1".into(), loaders: vec![LoaderKind::NeoForge] }) };
     assert_eq!(
@@ -118,7 +119,7 @@ fn content_json() {
         json!({ "found": [{ "id": "x", "title": "T", "description": "D", "author": "me", "icon": null, "downloads": 5,
             "elsewhere": { "gameVersion": "1.21.1", "loaders": ["neoforge"] } }], "total": 1 })
     );
-    assert_eq!(to_json(&InstalledContent { names: vec!["A".into()], missing: vec![], disabled: false }), json!({ "names": ["A"], "missing": [], "disabled": false }));
+    assert_eq!(to_json(&InstalledContent { names: vec!["A".into()], missing: vec![], conflicts: vec!["B".into()], disabled: true }), json!({ "names": ["A"], "missing": [], "conflicts": ["B"], "disabled": true }));
     assert_eq!(to_json(&ShaderMod { id: None, name: "Iris".into() }), json!({ "id": null, "name": "Iris" }));
 }
 

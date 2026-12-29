@@ -1,4 +1,4 @@
-//! Что за файл перед нами: вид архива, а у мода — название, загрузчик и какие моды ему нужны.
+//! Что за файл перед нами: вид архива, а у мода — название, загрузчик, какие моды ему нужны и с какими он не работает.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -10,6 +10,7 @@ use regex::Regex;
 use serde_json::Value;
 use zip::ZipArchive;
 
+use super::ranges::Range;
 use super::{fingerprint, ContentKind, Fingerprint};
 use crate::loaders::LoaderKind;
 
@@ -25,6 +26,15 @@ const BUILT_IN: [&str; 12] = [
     "mixinextras",
 ];
 
+/// Условие на другой мод, если тот стоит.
+#[derive(Debug, Clone)]
+pub(super) struct Rule {
+    pub id: String,
+    pub range: Range,
+    /// `true` — с такими версиями игра не запустится, `false` — запустится только с такими.
+    pub breaks: bool,
+}
+
 /// Описание мода для одного загрузчика.
 #[derive(Debug, Clone)]
 pub(super) struct About {
@@ -35,6 +45,7 @@ pub(super) struct About {
     pub ids: Vec<String>,
     /// Без каких модов игра не запустится.
     pub needs: Vec<String>,
+    pub rules: Vec<Rule>,
     /// Старые описания (`mcmod.info`) требований толком не содержат.
     pub knows_needs: bool,
 }
@@ -54,8 +65,13 @@ impl ModFile {
 
     /// Id мода и всех модов, вложенных в его файл.
     pub fn provides(&self, wanted: &[LoaderKind]) -> Vec<String> {
-        let own = self.best(wanted).into_iter().flat_map(|about| about.ids.clone());
-        own.chain(self.nested.iter().flat_map(|file| file.provides(wanted))).collect()
+        self.versions(wanted).into_iter().map(|(id, _)| id).collect()
+    }
+
+    /// То же вместе с версиями.
+    pub fn versions(&self, wanted: &[LoaderKind]) -> Vec<(String, Option<String>)> {
+        let own = self.best(wanted).into_iter().flat_map(|about| about.ids.iter().map(|id| (id.clone(), about.version.clone())));
+        own.chain(self.nested.iter().flat_map(|file| file.versions(wanted))).collect()
     }
 }
 
@@ -156,6 +172,7 @@ fn read<R: Read + Seek>(archive: &mut Archive<R>, depth: u32) -> ModFile {
                 version: string(&mods[0]["version"]).filter(|v| !v.contains('$')),
                 ids: mods.as_array().into_iter().flatten().filter_map(|m| string(&m["modid"])).collect(),
                 needs: Vec::new(),
+                rules: Vec::new(),
                 knows_needs: false,
             });
         }
@@ -180,6 +197,20 @@ fn needed(ids: impl IntoIterator<Item = String>) -> Vec<String> {
     ids
 }
 
+fn rule(id: &str, range: Range, breaks: bool) -> Option<Rule> {
+    (!BUILT_IN.contains(&id)).then(|| Rule { id: id.to_string(), range, breaks })
+}
+
+/// `"id": "условие"` или `"id": ["условие", "условие"]`.
+fn fabric_rules(list: &Value, breaks: bool) -> Vec<Rule> {
+    let range = |value: &Value| match value {
+        Value::String(one) => Range::Fabric(vec![one.clone()]),
+        Value::Array(any) => Range::Fabric(any.iter().filter_map(string).collect()),
+        _ => Range::Any,
+    };
+    list.as_object().into_iter().flatten().filter_map(|(id, value)| rule(id, range(value), breaks)).collect()
+}
+
 fn fabric(json: &Value) -> About {
     let provides = json["provides"].as_array().into_iter().flatten().filter_map(string);
     About {
@@ -188,6 +219,7 @@ fn fabric(json: &Value) -> About {
         version: string(&json["version"]).filter(|v| !v.contains('$')),
         ids: string(&json["id"]).into_iter().chain(provides).collect(),
         needs: needed(json["depends"].as_object().into_iter().flatten().map(|(id, _)| id.clone())),
+        rules: [fabric_rules(&json["depends"], false), fabric_rules(&json["breaks"], true)].concat(),
         knows_needs: true,
     }
 }
@@ -204,6 +236,8 @@ fn quilt(json: &Value) -> About {
         ids: string(&about["id"]).into_iter().chain(list("provides").iter().filter_map(id)).collect(),
         // `unless` — замена, с которой мод обойдётся; разбирать её незачем: лишнего лучше не требовать.
         needs: needed(list("depends").iter().filter(|v| v["optional"] != true && v["unless"].is_null()).filter_map(id)),
+        // Диапазоны Quilt сложнее, поэтому замечаем только споры с любой версией.
+        rules: list("breaks").iter().filter(|v| v["versions"].is_null() && v["unless"].is_null()).filter_map(id).filter_map(|id| rule(&id, Range::Any, true)).collect(),
         knows_needs: true,
     }
 }
@@ -212,7 +246,7 @@ fn forge(source: &str, loader: LoaderKind) -> About {
     let Ok(toml) = source.parse::<toml::Table>() else {
         // Загрузчик терпимее нашего разборщика: хотя бы название найдём.
         let find = |key| toml_value(source, key);
-        return About { loader, name: find("displayName"), version: None, ids: find("modId").into_iter().collect(), needs: Vec::new(), knows_needs: false };
+        return About { loader, name: find("displayName"), version: None, ids: find("modId").into_iter().collect(), needs: Vec::new(), rules: Vec::new(), knows_needs: false };
     };
     let text = |table: &toml::Table, key: &str| table.get(key).and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
     let tables = |value: Option<&toml::Value>| -> Vec<toml::Table> {
@@ -225,14 +259,21 @@ fn forge(source: &str, loader: LoaderKind) -> About {
 
     let groups = toml.get("dependencies").and_then(|v| v.as_table());
     let own = groups.into_iter().flatten().filter(|(owner, _)| ids.contains(owner)).flat_map(|(_, list)| tables(Some(list)));
-    let required = own.filter(|need| {
+    let own: Vec<toml::Table> = own.filter(|need| !text(need, "side").is_some_and(|side| side.eq_ignore_ascii_case("server"))).collect();
+    // Диапазон действует и для необязательного мода, если тот стоит.
+    let rules = own.iter().filter_map(|need| {
+        let kind = text(need, "type").unwrap_or_default().to_lowercase();
+        let range = text(need, "versionRange").map_or(Range::Any, Range::Maven);
+        if kind == "discouraged" { None } else { rule(&text(need, "modId")?, range, kind == "incompatible") }
+    });
+    let rules = rules.collect();
+    let required = own.iter().filter(|need| {
         // Forge пишет `mandatory`, NeoForge — `type`, и без него мод обязателен.
-        let must = match (need.get("mandatory").and_then(|v| v.as_bool()), text(need, "type")) {
+        match (need.get("mandatory").and_then(|v| v.as_bool()), text(need, "type")) {
             (_, Some(kind)) => kind.eq_ignore_ascii_case("required"),
             (Some(mandatory), None) => mandatory,
             (None, None) => loader == LoaderKind::NeoForge,
-        };
-        must && !text(need, "side").is_some_and(|side| side.eq_ignore_ascii_case("server"))
+        }
     });
     // Моды на Kotlin часто указывают его только здесь.
     let language = text(&toml, "modLoader").filter(|name| name == "kotlinforforge");
@@ -241,7 +282,8 @@ fn forge(source: &str, loader: LoaderKind) -> About {
         name: mods.first().and_then(|m| text(m, "displayName")),
         // `${file.jarVersion}` и подобное подставляет уже сам загрузчик.
         version: mods.first().and_then(|m| text(m, "version")).filter(|v| !v.contains('$')),
-        needs: needed(required.filter_map(|need| text(&need, "modId")).chain(language)),
+        needs: needed(required.filter_map(|need| text(need, "modId")).chain(language)),
+        rules,
         ids: ids.into_iter().chain(provides).collect(),
         knows_needs: true,
     }

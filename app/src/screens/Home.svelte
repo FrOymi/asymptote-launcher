@@ -48,6 +48,8 @@
 
   function jobText(job: Job): string {
     if (job.cancelling) return t().home.stopping;
+    // Игра ждёт, пока докачаются выбранные моды.
+    if (job.kind === "play" && !job.totalBytes && Object.keys(app.jobs).some((key) => key.startsWith(`${entry?.target}/`))) return t().home.waiting;
     if (job.kind === "play" && entry?.installed && !job.totalBytes) return t().home.stages.done;
     if (!job.started && Object.keys(app.jobs).filter((key) => !key.includes("/")).length > 1) return t().home.waiting;
     let text = job.kind === "repair" ? t().home.checking(t().home.stages[job.stage].toLowerCase()) : t().home.stages[job.stage];

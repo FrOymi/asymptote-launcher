@@ -61,6 +61,8 @@ pub struct InstalledContent {
     pub names: Vec<String>,
     /// Нужное, чего для этой версии игры на сайте нет.
     pub missing: Vec<String>,
+    /// Стоящие моды, с которыми новый не уживается.
+    pub conflicts: Vec<String>,
     /// Из-за этого мод выключен: с ним игра не запустилась бы.
     pub disabled: bool,
 }
@@ -355,12 +357,20 @@ impl Modrinth {
         place.need_loader(kind)?;
         let _guard = or_cancelled(cancel, self.lock.lock()).await?;
         let client = downloader.client();
-        let (versions, missing) = or_cancelled(cancel, self.collect(client, place, kind, project)).await??;
+        // Пока очередь дошла до этого мода, он мог приехать вместе с другим. Второй такой же не дал бы игре запуститься.
+        let have = match or_cancelled(cancel, self.installed(client, place, kind)).await? {
+            Err(_) if kind != ContentKind::Mods => Vec::new(),
+            have => have?,
+        };
+        if have.iter().any(|id| id == project) {
+            return Ok(InstalledContent::default());
+        }
+        let (versions, missing) = or_cancelled(cancel, self.collect(client, place, kind, project, have)).await??;
 
         let dir = place.dir(kind);
         let mut tasks = Vec::new();
-        for version in versions {
-            tasks.push(task(&dir, &version)?);
+        for version in &versions {
+            tasks.push(task(&dir, version)?);
         }
         for task in &tasks {
             clear_way(task, to_trash).await?;
@@ -373,14 +383,53 @@ impl Modrinth {
         downloader.download_all(chosen.to_vec(), &part_of(progress, sum(needed), sum(&tasks)), cancel).await?;
 
         if kind != ContentKind::Mods {
-            return Ok(InstalledContent { names: names(place, kind, &paths), missing, disabled: false });
+            return Ok(InstalledContent { names: names(place, kind, &paths), missing, ..Default::default() });
         }
         let chosen = paths[0].clone();
+        self.replace_unsuitable(downloader, place, &chosen, &versions[0].dependencies, to_trash, cancel).await?;
         let (files, not_found) = self.complete(downloader, place, paths, to_trash, cancel).await?;
         let missing = if needs::knows_needs(place, &chosen) { not_found } else { missing };
         let names = names(place, kind, &files);
-        turn_off_broken(place, files)?;
-        Ok(InstalledContent { names, missing, disabled: !chosen.exists() })
+        let conflicts = turn_off_broken(place, files)?;
+        Ok(InstalledContent { names, missing, conflicts, disabled: !chosen.exists() })
+    }
+
+    /// Новому моду бывает нужна другая версия уже стоящего (Reese's Sodium Options просит точно одну версию Sodium).
+    /// Меняем её, только если она устроит и все остальные моды; прежний файл уходит в корзину.
+    async fn replace_unsuitable(
+        &self,
+        downloader: &Downloader,
+        place: &ContentPlace,
+        chosen: &Path,
+        needs: &[Dependency],
+        to_trash: ToTrash<'_>,
+        cancel: &CancellationToken,
+    ) -> Result<()> {
+        let client = downloader.client();
+        for old in needs::Enabled::read(place, &super::files(place, ContentKind::Mods)?).against(chosen) {
+            let known = self.url(&format!("/version_file/{}", sha1_of_file(&old).await?), &[("algorithm", "sha1".to_string())])?;
+            let Ok(version) = or_cancelled(cancel, self.get::<Version>(client, known)).await? else { continue };
+            let need = needs.iter().find(|need| need.dependency_type == "required" && need.project_id.as_ref() == Some(&version.project_id));
+            let Some(need) = need else { continue };
+            let Some(version) = or_cancelled(cancel, self.needed(client, place, need)).await?? else { continue };
+            let task = task(&place.dir(ContentKind::Mods), &version)?;
+            if task.dest.exists() {
+                continue;
+            }
+            downloader.download_all(vec![task.clone()], &noop_progress(), cancel).await?;
+            // Смотрим на папку так, как будто прежнего файла уже нет.
+            let mut files = super::files(place, ContentKind::Mods)?;
+            files.retain(|path| *path != old);
+            let (ids, enabled) = (needs::provided(place, &files), needs::Enabled::read(place, &files));
+            let lost = needs::missing_after(place, &files, &old, &ids);
+            let suits = !lost && enabled.against(&task.dest).is_empty() && enabled.against(chosen).is_empty();
+            if suits {
+                to_trash(&old).at(&old)?;
+            } else {
+                std::fs::remove_file(&task.dest).at(&task.dest)?; // только что скачан, жалеть нечего
+            }
+        }
+        Ok(())
     }
 
     /// Докачивает то, чего не хватает уже лежащему моду.
@@ -399,7 +448,8 @@ impl Modrinth {
         let known = self.url(&format!("/version_file/{}", sha1_of_file(&path).await?), &[("algorithm", "sha1".to_string())])?;
         let mut files = vec![path];
         if let Ok(version) = or_cancelled(cancel, self.get::<Version>(client, known)).await? {
-            let (versions, _) = or_cancelled(cancel, self.with_dependencies(client, place, version)).await??;
+            let have = or_cancelled(cancel, self.installed(client, place, ContentKind::Mods)).await??;
+            let (versions, _) = or_cancelled(cancel, self.with_dependencies(client, place, version, have)).await??;
             let dir = place.dir(ContentKind::Mods);
             let tasks = versions[1..].iter().map(|version| task(&dir, version)).collect::<Result<Vec<_>>>()?;
             for task in &tasks {
@@ -409,7 +459,7 @@ impl Modrinth {
             downloader.download_all(tasks, &noop_progress(), cancel).await?;
         }
         let (files, missing) = self.complete(downloader, place, files, to_trash, cancel).await?;
-        Ok(InstalledContent { names: names(place, ContentKind::Mods, &files), missing, disabled: false })
+        Ok(InstalledContent { names: names(place, ContentKind::Mods, &files), missing, ..Default::default() })
     }
 
     /// Ищет моды, которых просят сами файлы. Возвращает все файлы вместе с добавленными и id того, что не нашлось.
@@ -471,17 +521,17 @@ impl Modrinth {
         Ok(None)
     }
 
-    async fn collect(&self, client: &Client, place: &ContentPlace, kind: ContentKind, project: &str) -> Result<(Vec<Version>, Vec<String>)> {
+    async fn collect(&self, client: &Client, place: &ContentPlace, kind: ContentKind, project: &str, have: Vec<String>) -> Result<(Vec<Version>, Vec<String>)> {
         let first = self.newest(client, place, kind, project).await?.ok_or_else(|| CoreError::NothingSuitable(project.to_string()))?;
         if kind != ContentKind::Mods {
             return Ok((vec![first], Vec::new()));
         }
-        self.with_dependencies(client, place, first).await
+        self.with_dependencies(client, place, first, have).await
     }
 
-    /// Версия и всё, что для неё указано на сайте, кроме уже поставленного. Второе — названия того, чего там нет.
-    async fn with_dependencies(&self, client: &Client, place: &ContentPlace, first: Version) -> Result<(Vec<Version>, Vec<String>)> {
-        let mut have: HashSet<String> = self.installed(client, place, ContentKind::Mods).await?.into_iter().collect();
+    /// Версия и всё, что для неё указано на сайте, кроме уже поставленного (`have`). Второе — названия того, чего там нет.
+    async fn with_dependencies(&self, client: &Client, place: &ContentPlace, first: Version, have: Vec<String>) -> Result<(Vec<Version>, Vec<String>)> {
+        let mut have: HashSet<String> = have.into_iter().collect();
         have.insert(first.project_id.clone());
         let mut queue: VecDeque<Dependency> = first.dependencies.iter().cloned().collect();
         let (mut versions, mut missing) = (vec![first], Vec::new());
@@ -553,11 +603,23 @@ fn names(place: &ContentPlace, kind: ContentKind, files: &[PathBuf]) -> Vec<Stri
     files.iter().map(|path| super::item(place, kind, path).name).collect()
 }
 
-/// Выключает из только что поставленного то, с чем игра не запустится, и тех, кому оно нужно.
-fn turn_off_broken(place: &ContentPlace, mut files: Vec<PathBuf>) -> Result<()> {
+/// Выключает из только что поставленного то, с чем игра не запустится, и тех, кому оно нужно. Прежние моды не трогает:
+/// с ними игра работала. Возвращает названия тех, с кем новое не ужилось.
+fn turn_off_broken(place: &ContentPlace, mut files: Vec<PathBuf>) -> Result<Vec<String>> {
+    let mut conflicts: Vec<String> = Vec::new();
     loop {
-        let ids = needs::provided(place, &super::files(place, ContentKind::Mods)?);
-        let Some(at) = files.iter().position(|file| !needs::missing(place, file, &ids).is_empty()) else { return Ok(()) };
+        let present = super::files(place, ContentKind::Mods)?;
+        let (ids, enabled) = (needs::provided(place, &present), needs::Enabled::read(place, &present));
+        let broken = files.iter().enumerate().find_map(|(at, file)| {
+            let against = enabled.against(file);
+            (!against.is_empty() || !needs::missing(place, file, &ids).is_empty()).then_some((at, against))
+        });
+        let Some((at, against)) = broken else { return Ok(conflicts) };
+        for name in super::titles(place, &against) {
+            if !conflicts.contains(&name) {
+                conflicts.push(name);
+            }
+        }
         set_enabled(place, &file_name(&files.remove(at)), false)?;
     }
 }

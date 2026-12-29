@@ -91,6 +91,7 @@ const ru = {
     noShaderMod: (where: string) => `Для ${where} мода с поддержкой шейдеров на Modrinth нет.`,
     elsewhere: (where: string) => `Есть для ${where}`,
     lacks: (mods: string) => `Не хватает: ${mods}`, fetch: "Докачать",
+    clashes: (mods: string) => `Не работает вместе с ${mods}`,
     drop: (name: string) => `Отпустите, чтобы добавить в «${name}»`,
   },
 
@@ -174,6 +175,7 @@ const ru = {
     alsoInstalled: (what: string, others: string) => `Вместе с ${what} установлено: ${others}.`,
     missing: (what: string, others: string) => `Для ${what} нужно ещё: ${others}. Подходящей версии на Modrinth нет.`,
     turnedOff: (what: string, others: string) => `${what} пока выключен: ему нужны моды, которых нет на Modrinth (${others}).`,
+    clashes: (what: string, others: string) => `${what} выключен: он не работает вместе с ${others}.`,
     folderChanged: "Папка изменена",
     javaChosen: (major: number) => `Выбрана Java ${major}`,
   },

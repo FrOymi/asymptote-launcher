@@ -125,10 +125,10 @@ function loaderChoices(id: string): LoaderChoice[] {
 }
 
 const item = (name: string, size: number, more: Partial<ContentItem> = {}): ContentItem => ({
-  file: `${name.toLowerCase().replaceAll(" ", "-")}.jar`, name, version: "1.4.2", size: size * 1e6, enabled: true, wrongLoader: null, missing: [], ...more,
+  file: `${name.toLowerCase().replaceAll(" ", "-")}.jar`, name, version: "1.4.2", size: size * 1e6, enabled: true, wrongLoader: null, missing: [], conflicts: [], ...more,
 });
 const contents: Record<string, ContentItem[]> = {
-  "b:tehno/mods": [item("Applied Energistics 2", 4.6), item("Create", 14.1, { missing: ["flywheel"] }), item("JourneyMap", 5.2, { enabled: false }), item("Sodium", 1.5, { wrongLoader: "fabric" })],
+  "b:tehno/mods": [item("Applied Energistics 2", 4.6), item("Create", 14.1, { missing: ["flywheel"] }), item("JourneyMap", 5.2, { enabled: false }), item("Embeddium", 1.1, { conflicts: ["Oculus"] }), item("Oculus", 0.9, { conflicts: ["Embeddium"] }), item("Sodium", 1.5, { wrongLoader: "fabric" })],
 };
 const SITE: Record<ContentKind, string[]> = {
   mods: ["Fabric API", "Sodium", "Iris Shaders", "Entity Culling", "Lithium", "Mod Menu", "FerriteCore", "Cloth Config API", "JourneyMap", "Create"],
@@ -214,12 +214,12 @@ const commands: Record<string, (args: any) => unknown> = {
       emit("job", { target: key, event: "download", doneFiles: 0, totalFiles: 1, doneBytes: i * 1e5, totalBytes: 2e6 });
     }
     (contents[`${a.target}/${a.kind}`] ??= []).push(item(title, 2));
-    return { names: title === "Mod Menu" ? [title, "Text Placeholder API"] : [title], missing: [], disabled: false };
+    return { names: title === "Mod Menu" ? [title, "Text Placeholder API"] : [title], missing: [], conflicts: [], disabled: false };
   },
   install_needed: async (a) => {
     await sleep(800);
     contents[`${a.target}/mods`].filter((i) => i.file === a.file).forEach((i) => (i.missing = []));
-    return { names: [a.file, "Flywheel"], missing: [], disabled: false };
+    return { names: [a.file, "Flywheel"], missing: [], conflicts: [], disabled: false };
   },
   shader_mod: () => ({ id: "mods-2", name: "Oculus" }),
   open_project: () => undefined,

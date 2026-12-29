@@ -1,10 +1,12 @@
-//! Каких модов не хватает. Сайту на слово не верим: авторы забывают указать там зависимости, а в самом файле
+//! Каких модов не хватает и какие не работают вместе. Сайту на слово не верим: авторы забывают указать там зависимости, а в самом файле
 //! они записаны всегда, иначе загрузчик не узнал бы о них сам.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use super::{describe, file_name, ContentPlace, DISABLED};
+use super::describe::{self, ModFile, Rule};
+use super::{file_name, ContentPlace, DISABLED};
 
 /// Id всех включённых модов вместе с вложенными.
 pub(super) fn provided(place: &ContentPlace, files: &[PathBuf]) -> HashSet<String> {
@@ -25,6 +27,13 @@ pub(super) fn missing(place: &ContentPlace, path: &Path, present: &HashSet<Strin
     missing.dedup();
     missing.retain(|id| !present.contains(id));
     missing
+}
+
+/// Остался ли кто-то из включённых без того, что давал убранный файл.
+pub(super) fn missing_after(place: &ContentPlace, files: &[PathBuf], gone: &Path, ids: &HashSet<String>) -> bool {
+    let given = describe::read_mod(gone).provides(place.loaders());
+    let enabled = files.iter().filter(|path| !file_name(path).ends_with(DISABLED));
+    enabled.into_iter().any(|path| missing(place, path, ids).iter().any(|id| given.contains(id)))
 }
 
 /// Моды просят отдельные части Fabric API, но ставят его целиком.
@@ -63,4 +72,67 @@ pub(super) fn knows_needs(place: &ContentPlace, path: &Path) -> bool {
 
 pub(super) fn provides(place: &ContentPlace, path: &Path, id: &str) -> bool {
     describe::read_mod(path).provides(place.loaders()).iter().any(|own| own == id)
+}
+
+/// Включённые моды: с кем сравнивать, когда ищем споры.
+pub(super) struct Enabled {
+    place: ContentPlace,
+    mods: Vec<Known>,
+}
+
+struct Known {
+    path: PathBuf,
+    file: Arc<ModFile>,
+    versions: Vec<(String, Option<String>)>,
+}
+
+impl Known {
+    fn read(place: &ContentPlace, path: &Path) -> Self {
+        let file = describe::read_mod(path);
+        Self { path: path.to_path_buf(), versions: file.versions(place.loaders()), file }
+    }
+
+    fn versions_of<'a>(&'a self, id: &'a str) -> impl Iterator<Item = Option<&'a str>> {
+        self.versions.iter().filter(move |(own, _)| own == id).map(|(_, version)| version.as_deref())
+    }
+}
+
+impl Enabled {
+    pub fn read(place: &ContentPlace, files: &[PathBuf]) -> Self {
+        let enabled = files.iter().filter(|path| !file_name(path).ends_with(DISABLED));
+        Self { place: place.clone(), mods: enabled.map(|path| Known::read(place, path)).collect() }
+    }
+
+    /// Включённые моды, с которыми этот не уживётся: второй такой же, неподходящая версия или прямой запрет.
+    pub fn against(&self, path: &Path) -> Vec<PathBuf> {
+        let one = Known::read(&self.place, path);
+        let others = || self.mods.iter().filter(|other| other.path != path);
+        let bad = others().filter(|other| {
+            // Сравниваем все id: прослойка для Accessories нарочно выдаёт себя за Curios, и вместе они работают.
+            let ids = |known: &Known| known.file.best(self.place.loaders()).map(|about| about.ids.clone()).filter(|ids| !ids.is_empty());
+            let twice = ids(&one).is_some_and(|own| ids(other) == Some(own));
+            let all = || others().chain([&one]);
+            twice || self.quarrel(&one, other, all()) || self.quarrel(other, &one, all())
+        });
+        bad.map(|other| other.path.clone()).collect()
+    }
+
+    /// Условия `one`, которые нарушает `other`. Нужная версия может найтись и у третьего мода, например вложенной.
+    fn quarrel<'a>(&'a self, one: &Known, other: &Known, all: impl Iterator<Item = &'a Known> + Clone) -> bool {
+        // Sodium заменяет собой Indium: загрузчик сам не возьмёт лишний мод, и его требования ничего не значат.
+        let own = one.file.best(self.place.loaders()).and_then(|about| about.ids.first());
+        let replaced = own.is_some_and(|id| other.versions_of(id).next().is_some());
+        let broken = |rule: &Rule| {
+            if replaced && !rule.breaks {
+                return false;
+            }
+            if one.versions_of(&rule.id).next().is_some() || other.versions_of(&rule.id).next().is_none() {
+                return false;
+            }
+            // Непонятную версию считаем подходящей.
+            let wrong = |version: Option<&str>| rule.range.allows(version) == Some(rule.breaks);
+            all.clone().all(|known| known.versions_of(&rule.id).all(wrong))
+        };
+        one.file.best(self.place.loaders()).is_some_and(|about| about.rules.iter().any(broken))
+    }
 }
